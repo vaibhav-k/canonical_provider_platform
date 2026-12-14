@@ -36,6 +36,7 @@ from .matchers import (
     prediction_lookup,
     registry_matcher,
     registry_reference,
+    require_unique_ids,
 )
 from .normalize import Row, prepare
 from .npi import is_valid_npi
@@ -76,7 +77,7 @@ def _evidence(record: Row, reference: Row | None) -> tuple[float, float]:
     return weight, agreeing
 
 
-class _Signals:
+class Signals:
     """Computes the classifier's input features for a batch of records."""
 
     def __init__(self, registry: pd.DataFrame, pool: pd.DataFrame) -> None:
@@ -97,10 +98,12 @@ class _Signals:
         self, records: pd.DataFrame
     ) -> tuple[list[str], list[str], list[list[float]]]:
         """Return record ids, predicted NPIs and one feature row per record."""
-        ens = prediction_lookup(self.ensemble.predict(records))
-        reg = prediction_lookup(self.registry_matcher.predict(records))
-        pol = prediction_lookup(self.pool_matcher.predict(records))
-        rows = {r["record_id"]: r for r in prepare(records)}
+        require_unique_ids(records)
+        normalised = prepare(records)  # once, shared by both matchers
+        reg = prediction_lookup(self.registry_matcher.predict_rows(normalised))
+        pol = prediction_lookup(self.pool_matcher.predict_rows(normalised))
+        ens = prediction_lookup(self.ensemble.combine([reg, pol]))
+        rows = {r["record_id"]: r for r in normalised}
         ids = list(ens)
         npis: list[str] = []
         features: list[list[float]] = []
@@ -183,7 +186,7 @@ def training_data(
             answer_key=key,
             seed=seed,
         )
-        signals = _Signals(degraded.registry, degraded.pool)
+        signals = Signals(degraded.registry, degraded.pool)
         ids, npis, level_features = signals.table(degraded.tests["train"])
         features += level_features
         labels += [int(n == truth[i]) for i, n in zip(ids, npis, strict=True)]
@@ -241,7 +244,7 @@ class GuardedMatcher:
             ),
         )
         self._model.fit(features, labels)
-        self._signals = _Signals(registry, pool)
+        self._signals = Signals(registry, pool)
 
     def predict(self, records: pd.DataFrame) -> pd.DataFrame:
         """

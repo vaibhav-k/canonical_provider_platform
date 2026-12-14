@@ -27,6 +27,7 @@ from typing import Any, Literal, Protocol
 
 import pandas as pd
 
+from .defaults import CANDIDATES
 from .normalize import Row, prepare
 from .npi import is_valid_npi
 from .scoring import BatchScorer, rule_scorer
@@ -35,7 +36,7 @@ from .scoring import BatchScorer, rule_scorer
 PREDICTION_COLUMNS = ["record_id", "predicted_npi", "score", "margin", "method"]
 
 
-def _require_unique_ids(records: pd.DataFrame) -> None:
+def require_unique_ids(records: pd.DataFrame) -> None:
     """Raise ``ValueError`` if ``record_id`` repeats, since results are keyed on it."""
     if "record_id" in records and records["record_id"].duplicated().any():
         raise ValueError("record_id values must be unique")
@@ -175,7 +176,7 @@ class ReferenceMatcher:
         runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
         return (ranked[0][0], ranked[0][1]), runner_up
 
-    def top_candidates(self, records: pd.DataFrame, k: int = 3) -> Candidates:
+    def top_candidates(self, records: pd.DataFrame, k: int = CANDIDATES) -> Candidates:
         """
         The ``k`` best distinct NPIs for each record, with their reference rows.
 
@@ -189,7 +190,7 @@ class ReferenceMatcher:
         Returns:
             ``record_id`` to ``(npi, score, normalised reference row)``, best first.
         """
-        _require_unique_ids(records)
+        require_unique_ids(records)
         return {
             record["record_id"]: self._ranked(record)[:k] for record in prepare(records)
         }
@@ -205,9 +206,25 @@ class ReferenceMatcher:
             One row per record with ``PREDICTION_COLUMNS``. A record with no candidate
             gets an empty ``predicted_npi``, score 0 and margin 0.
         """
-        _require_unique_ids(records)
+        require_unique_ids(records)
+        return self.predict_rows(prepare(records))
+
+    def predict_rows(self, rows: list[Row]) -> pd.DataFrame:
+        """
+        Propose an NPI for records that are already normalised.
+
+        Callers that run several matchers over the same records normalise them once
+        with ``normalize.prepare`` and pass the rows to each. The caller is
+        responsible for unique ``record_id`` values (see ``require_unique_ids``).
+
+        Args:
+            rows: Normalised records from ``normalize.prepare``.
+
+        Returns:
+            As ``predict``.
+        """
         out: list[tuple[str, str, float, float, str]] = []
-        for record in prepare(records):
+        for record in rows:
             best, runner_up = self._best_two(record)
             npi, score = best if best else ("", 0.0)
             out.append(
@@ -225,7 +242,7 @@ class ReferenceMatcher:
 class CandidateSource(Protocol):
     """Anything that can list the best candidate NPIs for each record."""
 
-    def top_candidates(self, records: pd.DataFrame, k: int = 3) -> Candidates:
+    def top_candidates(self, records: pd.DataFrame, k: int = CANDIDATES) -> Candidates:
         """The ``k`` best distinct NPIs per record, best first."""
         ...
 
@@ -385,8 +402,24 @@ class EnsembleMatcher:
             One row per record with ``PREDICTION_COLUMNS``; empty ``predicted_npi``
             when no matcher proposed anything.
         """
-        _require_unique_ids(records)
-        frames = [prediction_lookup(m.predict(records)) for m in self.matchers]
+        require_unique_ids(records)
+        return self.combine(
+            [prediction_lookup(m.predict(records)) for m in self.matchers]
+        )
+
+    def combine(
+        self, frames: list[dict[str, tuple[str, float, float]]]
+    ) -> pd.DataFrame:
+        """
+        Combine each matcher's own predictions into the ensemble's.
+
+        Args:
+            frames: One ``prediction_lookup`` per matcher, in the order of
+                ``matchers``; the first one's record ids define the output rows.
+
+        Returns:
+            One row per record with ``PREDICTION_COLUMNS``.
+        """
         out: list[tuple[str, str, float, float, str]] = []
         for record_id in frames[0]:
             support: dict[str, list[float]] = defaultdict(list)

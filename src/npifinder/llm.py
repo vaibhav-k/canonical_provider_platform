@@ -17,6 +17,7 @@ import json
 from collections.abc import Sequence
 from typing import Any, Protocol
 
+from .defaults import EMBED_BATCH
 from .settings import AzureSettings
 
 # The audience Microsoft Entra ID tokens are requested for.
@@ -52,7 +53,7 @@ class BudgetedClient:
     """
 
     def __init__(
-        self, client: LLMClient, max_calls: int, embed_batch: int = 256
+        self, client: LLMClient, max_calls: int, embed_batch: int = EMBED_BATCH
     ) -> None:
         """
         Wrap ``client``; ``calls`` starts at zero.

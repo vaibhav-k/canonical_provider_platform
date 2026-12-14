@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from test_npifinder import VALID_NPI, registry, training_pool
 
-from npifinder import abstain
+from npifinder import abstain, matchers
 from npifinder.abstain import FEATURES, GuardedMatcher, training_data
 from npifinder.matchers import PREDICTION_COLUMNS
 from npifinder.pipeline import build_matcher
@@ -98,3 +98,42 @@ def test_pipeline_builds_the_guarded_approach(
         exclude_npis=frozenset({"1000000004"}),
     )
     assert matcher.name == "ensemble-guarded"
+
+
+def test_features_score_each_reference_once_per_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Building features runs the registry and pool matchers once, not twice."""
+    signals = abstain.Signals(registry(), training_pool())
+    calls: list[str] = []
+    for matcher in (signals.registry_matcher, signals.pool_matcher):
+        original = matcher.predict_rows
+
+        def counted(
+            rows: list[dict[str, str]],
+            _name: str = matcher.name,
+            _fn: object = original,
+        ) -> pd.DataFrame:
+            calls.append(_name)
+            return _fn(rows)  # type: ignore[operator]
+
+        monkeypatch.setattr(matcher, "predict_rows", counted)
+    signals.table(training_pool().head(5))
+    assert sorted(calls) == ["pool", "registry"]
+
+
+def test_features_normalise_the_records_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Building features normalises the records once, however many matchers run."""
+    signals = abstain.Signals(registry(), training_pool())
+    calls: list[int] = []
+    real = abstain.prepare
+
+    def counted(df: pd.DataFrame, *args: str) -> list[dict[str, str]]:
+        calls.append(len(df))
+        return real(df, *args)
+
+    monkeypatch.setattr(abstain, "prepare", counted)
+    monkeypatch.setattr(matchers, "prepare", counted)
+    records = training_pool().head(5)
+    signals.table(records)
+    assert calls == [len(records)]

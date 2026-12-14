@@ -28,6 +28,7 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 
 | Module | Role |
 | --- | --- |
+| `defaults.py` | Default threshold, margin, sweep grid and Azure limits shared by several modules |
 | `npi.py` | NPI check-digit validation |
 | `normalize.py` | Cleans names, addresses and phones into comparable form |
 | `scoring.py` | Rule-based pair scoring (`pair_score`, `pair_score_plus`, `rule_scorer`) |

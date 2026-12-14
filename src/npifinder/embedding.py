@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
+from .defaults import CANDIDATES
 from .llm import LLMClient
 from .matchers import PREDICTION_COLUMNS, Candidates
 from .normalize import Row, prepare
@@ -79,7 +80,7 @@ class EmbeddingMatcher:
             else np.zeros((0, 0))
         )
 
-    def top_candidates(self, records: pd.DataFrame, k: int = 3) -> Candidates:
+    def top_candidates(self, records: pd.DataFrame, k: int = CANDIDATES) -> Candidates:
         """
         The ``k`` most similar distinct NPIs per record, with their reference rows.
 

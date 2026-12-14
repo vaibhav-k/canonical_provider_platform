@@ -7,6 +7,7 @@ find the right NPI and measures each against a known answer.
 
 How the modules fit together, from the data to the result:
 
+* ``defaults``: default threshold, margin and limits that several modules share.
 * ``npi``: checks whether a string is a well-formed NPI.
 * ``normalize``: turns messy names, addresses and phone numbers into comparable form.
 * ``scoring``: scores how alike two normalised records are (rules, not learned).
@@ -23,4 +24,4 @@ How the modules fit together, from the data to the result:
 * ``cli``: the ``npifinder`` command that runs and compares approaches.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.5.2"

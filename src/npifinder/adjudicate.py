@@ -34,6 +34,7 @@ from typing import Any
 
 import pandas as pd
 
+from .defaults import MIN_MARGIN, THRESHOLD
 from .llm import BudgetExceededError, LLMClient, LLMError
 from .matchers import (
     PREDICTION_COLUMNS,
@@ -158,8 +159,8 @@ class LLMAdjudicator:
         pool: ReferenceMatcher,
         client: LLMClient,
         *,
-        threshold: float = 0.85,
-        min_margin: float = 0.03,
+        threshold: float = THRESHOLD,
+        min_margin: float = MIN_MARGIN,
         settings: AdjudicatorSettings | None = None,
         name: str = "ensemble-llm",
     ) -> None:

@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 from .adjudicate import describe_prompt
+from .defaults import MAX_WRONG_RATE, MIN_MARGIN, SWEEP_THRESHOLDS, THRESHOLD
 from .evaluate import (
     choose_operating_point,
     confidence_intervals,
@@ -79,9 +80,7 @@ def _report(
         print("95% intervals (Wilson):")
         print(_fmt(confidence_intervals(decided, answer_key)))
     if args.sweep:
-        sweep = threshold_sweep(
-            raw, answer_key, [0.75, 0.8, 0.85, 0.9, 0.95], min_margin
-        )
+        sweep = threshold_sweep(raw, answer_key, list(SWEEP_THRESHOLDS), min_margin)
         print(_fmt(sweep))
     return decided
 
@@ -127,7 +126,7 @@ def _budgeted(settings: AzureSettings | None) -> BudgetedClient | None:
     )
 
 
-def _parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
     """Define the command-line options."""
     parser = argparse.ArgumentParser(prog="npifinder", description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
@@ -144,8 +143,8 @@ def _parser() -> argparse.ArgumentParser:
         default="logreg",
         help="classifier for the ml-* approaches",
     )
-    parser.add_argument("--threshold", type=float, default=0.85)
-    parser.add_argument("--min-margin", type=float, default=0.03)
+    parser.add_argument("--threshold", type=float, default=THRESHOLD)
+    parser.add_argument("--min-margin", type=float, default=MIN_MARGIN)
     parser.add_argument(
         "--slice",
         dest="slice_by",
@@ -177,7 +176,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-wrong-rate",
         type=float,
-        default=0.005,
+        default=MAX_WRONG_RATE,
         help="wrong-rate budget used by --tune",
     )
     parser.add_argument("--output-dir", type=Path, help="write predictions as CSV here")
@@ -295,7 +294,7 @@ def main(argv: list[str] | None = None) -> None:
     Args:
         argv: Command-line arguments; defaults to ``sys.argv`` (a list is for tests).
     """
-    args = _parser().parse_args(argv)
+    args = build_parser().parse_args(argv)
     if args.show_prompt:
         print(describe_prompt(_load_settings(args, ()).adjudicator))
         return

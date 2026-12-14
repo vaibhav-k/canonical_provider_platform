@@ -14,6 +14,7 @@ import pandas as pd
 
 from .abstain import GuardedMatcher
 from .adjudicate import LLMAdjudicator
+from .defaults import MIN_MARGIN, THRESHOLD
 from .embedding import EmbeddingMatcher
 from .learned import (
     MODELS,
@@ -109,8 +110,8 @@ def build_matcher(
     model: ModelName = "logreg",
     exclude_npis: frozenset[str] = frozenset(),
     client: LLMClient | None = None,
-    threshold: float = 0.85,
-    min_margin: float = 0.03,
+    threshold: float = THRESHOLD,
+    min_margin: float = MIN_MARGIN,
     adjudicator: AdjudicatorSettings | None = None,
 ) -> Matcher:
     """

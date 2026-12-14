@@ -26,6 +26,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .defaults import (
+    CANDIDATES,
+    EMBED_BATCH,
+    MAX_COMPLETION_TOKENS,
+    MAX_LLM_CALLS,
+)
 from .prompts import DEFAULT_SYSTEM_PROMPT
 
 # Values the ``reasoning_effort`` setting may take. Blank means "do not send it",
@@ -65,7 +71,7 @@ class AdjudicatorSettings:
     """
 
     prompt: str = DEFAULT_SYSTEM_PROMPT
-    candidates: int = 3
+    candidates: int = CANDIDATES
     min_score: float = 0.5
     score_high: float = 0.95
     score_medium: float = 0.80
@@ -111,9 +117,9 @@ class AzureSettings:
     embedding_deployment: str
     api_key: str | None = None
     reasoning_effort: str | None = None
-    max_calls: int = 2000
-    max_completion_tokens: int = 4000
-    embed_batch: int = 256
+    max_calls: int = MAX_LLM_CALLS
+    max_completion_tokens: int = MAX_COMPLETION_TOKENS
+    embed_batch: int = EMBED_BATCH
     timeout_seconds: float | None = None
     max_retries: int | None = None
     adjudicator: AdjudicatorSettings = field(default_factory=AdjudicatorSettings)
@@ -288,12 +294,12 @@ def load_settings(
     problems = _connection_problems(merged, need)
     adjudicator = _adjudicator(merged, problems)
     max_calls = _number(
-        merged, "NPIFINDER_MAX_LLM_CALLS", 2000, 1, 10**9, problems, whole=True
+        merged, "NPIFINDER_MAX_LLM_CALLS", MAX_LLM_CALLS, 1, 10**9, problems, whole=True
     )
     tokens = _number(
         merged,
         "AZURE_OPENAI_MAX_COMPLETION_TOKENS",
-        4000,
+        MAX_COMPLETION_TOKENS,
         256,
         128_000,
         problems,
@@ -302,7 +308,7 @@ def load_settings(
     batch = _number(
         merged,
         "AZURE_OPENAI_EMBEDDING_BATCH_SIZE",
-        256,
+        EMBED_BATCH,
         1,
         _MAX_EMBED_BATCH,
         problems,

@@ -23,6 +23,8 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from .defaults import MAX_WRONG_RATE, SWEEP_THRESHOLDS, TUNE_MARGINS
+
 
 def decide(
     predictions: pd.DataFrame, threshold: float, min_margin: float
@@ -264,9 +266,9 @@ def choose_operating_point(
     predictions: pd.DataFrame,
     answer_key: pd.DataFrame,
     *,
-    thresholds: tuple[float, ...] = (0.75, 0.8, 0.85, 0.9, 0.95),
-    margins: tuple[float, ...] = (0.0, 0.03, 0.06, 0.1),
-    max_wrong_rate: float = 0.005,
+    thresholds: tuple[float, ...] = SWEEP_THRESHOLDS,
+    margins: tuple[float, ...] = TUNE_MARGINS,
+    max_wrong_rate: float = MAX_WRONG_RATE,
 ) -> OperatingPoint:
     """
     Pick the setting with the most correct answers whose wrong rate stays in budget.
