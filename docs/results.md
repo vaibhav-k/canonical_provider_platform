@@ -20,6 +20,7 @@ The correct answers sit in `answer_key.csv` and are never used by the matchers. 
 - **ensemble:** runs both. An NPI that both propose gets a small bonus, and the score is capped at 1. If any matcher behind the winning NPI had a near-tie at the top, the ensemble's margin is capped by it, so agreement from a second matcher cannot hide a tie.
 - **ensemble-plus:** the same ensemble with a smarter rule scorer (see [Rule improvements](#rule-improvements)).
 - **ensemble-guarded:** the ensemble-plus predictions with a learned estimate of "is this one right?" in place of the score (see [Learned accept-or-abstain](#learned-accept-or-abstain-ensemble-guarded)).
+- **ensemble-llm** and **embedding:** opt-in approaches that call Azure OpenAI (see [Azure OpenAI approaches](#azure-openai-approaches)). `ensemble-llm` has been measured on three seeds at two thresholds; `embedding` has one run on clean data.
 - **ml-labelled** and **ml-distant:** the same registry-plus-pool ensemble, but each pair of records is scored by a trained classifier instead of the hand-set weights (see [Learned matchers](#learned-matchers)).
 
 ## How a decision is made
@@ -239,6 +240,53 @@ What to take from it:
 3. **The gain from not needing an answer key has a price.** An earlier experiment (not part of the command line) trained the classifier on half of the test records themselves and reached 0.4% wrong at 87.0% correct at the realistic level and a 0.95 threshold. The version here, which learns only from the pool, reaches 0.61% at 84.3%. Expect real-data results to fall short of the in-distribution numbers in the same way.
 4. **What this does and does not show.** The training conditions are the stress levels, which are guesses. A classifier trained only on clean data was far worse, with wrong merges of 5% at the realistic level in one split, so the guesses matter. Real verified records, degraded in ways measured from real NPPES data, are the proper next step.
 
+## Azure OpenAI approaches
+
+`ensemble-llm` and `embedding` call Azure OpenAI deployments (setup in the README). Both deployments passed `npifinder --check-azure` (1536-dimension embeddings, structured chat reply). Below are the measured runs, on the author's deployments; the chat model is whatever `AZURE_OPENAI_CHAT_DEPLOYMENT` pointed at, and the figures should be repeated on your own before anyone relies on them. They used the shipped prompt and the default settings (3 candidates, minimum score 0.5, confidence scores 0.95 / 0.80 / 0.50); any change to those in `.env` changes the results.
+
+**ensemble-llm against ensemble-plus**, `--stress realistic`, seeds 0, 1 and 2, margin 0.03, with the shipped prompt (correct rate / wrong rate, 400 hidden-NPI and 300 no-NPI records per seed):
+
+| Threshold, test | Seed | ensemble-plus | ensemble-llm |
+| --- | --- | --- | --- |
+| 0.85, hidden_npi | 0 | 91.2% / 1.0% | 92.5% / 1.0% |
+| 0.85, hidden_npi | 1 | 92.2% / 0.5% | 93.2% / 0.5% |
+| 0.85, hidden_npi | 2 | 93.8% / 0.5% | 95.3% / 0.5% |
+| 0.85, no_npi | 0 | 84.3% / 2.7% | 85.3% / 2.7% |
+| 0.85, no_npi | 1 | 83.3% / 2.7% | 84.7% / 2.7% |
+| 0.85, no_npi | 2 | 87.0% / 2.3% | 88.7% / 2.3% |
+| 0.95, hidden_npi | 0 | 86.0% / 0.7% | 87.3% / 0.7% |
+| 0.95, hidden_npi | 1 | 87.3% / 0.5% | 89.5% / 0.5% |
+| 0.95, hidden_npi | 2 | 86.8% / 0.5% | 89.7% / 0.5% |
+| 0.95, no_npi | 0 | 77.7% / 1.0% | 80.0% / 1.0% |
+| 0.95, no_npi | 1 | 74.0% / 1.7% | 78.0% / 1.7% |
+| 0.95, no_npi | 2 | 79.7% / 1.3% | 83.3% / 1.7% |
+
+Each run used 52 to 118 model requests, one per borderline record (more at 0.95, where more records are borderline). The gain is positive in all 12 comparisons: about 1 to 1.5 points at 0.85 and 2 to 3 points at 0.95 (means below). The wrong rate is unchanged in 11 of the 12 comparisons and one record higher in the other (seed 2, 0.95, no-NPI). Each run's intervals overlap, but they are unpaired; the consistent direction across seeds and thresholds is the stronger evidence, and the gain is still a few records per run.
+
+Mean over the three seeds, correct rate / wrong rate, for the prompts tried:
+
+| Threshold, test | ensemble-plus | earlier draft prompt | shipped prompt |
+| --- | --- | --- | --- |
+| 0.85, hidden_npi | 92.4% / 0.67% | 94.1% / 0.67% | 93.7% / 0.67% |
+| 0.85, no_npi | 84.9% / 2.57% | 86.3% / 2.77% | 86.2% / 2.57% |
+| 0.95, hidden_npi | 86.7% / 0.57% | 90.1% / 0.67% | 88.8% / 0.57% |
+| 0.95, no_npi | 77.1% / 1.33% | 81.4% / 1.67% | 80.4% / 1.47% |
+
+The earlier draft prompt had the same strict rules (default to none, look-alike and disambiguator rules) but no confidence rubric and no "listed first" warning; it added about one wrong merge per run on no-NPI. The shipped prompt (`prompts/adjudicator_system.txt`) adds a rubric for high, medium and low confidence, tells the model the true provider may not be listed, and treats a missing value as unknown. It matches `ensemble-plus` on wrong merges and keeps most of the gain, at a cost of up to about 1 point of correct rate against the draft. The difference between the two prompts is 0 to 7 records per run and the model is not deterministic, so read it as "at least as safe, slightly less recall", not as a measured ranking. The very first run (seed 0, 0.85, an even shorter prompt) gave 93.0% / 1.0% and 85.3% / 3.0%.
+
+**embedding alone**, clean data, threshold sweep, hidden_npi / no_npi correct / wrong:
+
+| Threshold | hidden_npi | no_npi |
+| --- | --- | --- |
+| 0.75 | 93.5% / 0.5% | 85.7% / 2.7% |
+| 0.85 | 91.5% / 0.0% | 82.0% / 1.7% |
+| 0.90 | 84.0% / 0.0% | 69.7% / 0.7% |
+| 0.95 | 76.7% / 0.0% | 57.7% / 0.0% |
+
+On clean data it is below the rule ensembles (ensemble-plus: 97.3% and 93.3% with no wrong merges at 0.85), and its wrong merges fall only as coverage collapses. The embedding is useful for retrieval, finding candidates the blocking keys miss, not as a replacement scorer. It has not been run under `--stress`, which is where retrieval should matter.
+
+**What to do with this:** the gain from `ensemble-llm` is small and consistent, and the shipped prompt does not add wrong merges. Next, test `embedding` as an extra candidate source for the records where the true provider is not among the candidates, and try a threshold between 0.55 and 0.80 to see what the model's `medium` answers are worth.
+
 ## Confidence intervals
 
 `--intervals` adds 95% Wilson intervals for coverage, correct rate and wrong rate. On the clean data, ensemble-plus has a correct rate of 97.3% (95.1% to 98.5%) on hidden-NPI and 93.3% (89.9% to 95.6%) on no-NPI. The plain ensemble's intervals (93.6% to 97.5%, and 88.0% to 94.3%) overlap them. The two are compared on the same records, which makes the gap more reliable than the overlap suggests, but the gap is still 1 to 2 points on about 300 to 400 records.
@@ -257,7 +305,7 @@ Zero wrong merges in 400 records gives a 95% interval of 0% to 1.0% for the wron
 
 1. Run the same comparison on a real sample once Perspecta provides one. Until then, use `--stress realistic` as the working estimate and report the intervals.
 2. Improve the "the true provider is not in the references" check. `ensemble-guarded` is a first version; it needs training data whose degradation is measured from real NPPES and Perspecta data, not guessed.
-3. Try a probabilistic record-linkage package (for example Splink) or an LLM check for borderline cases as another approach, and compare it using the same tables. Neither has been built or tried here. `.env.example` lists the Azure OpenAI settings an LLM check or embedding retrieval would need; nothing reads it yet. Before building either, measure how often the true provider is never among the candidates (with and without typos): that sets how much a better retrieval step can add.
+3. Run `embedding` under `--stress` and add its rows to the tables here, using the same seeds and `--intervals`. Also measure how often the true provider is never among the candidates (with and without typos): that sets how much a better retrieval step can add. Try a probabilistic record-linkage package (for example Splink) as another approach.
 4. Train the learned matchers on the real verified records, and score them on a holdout that is not used for training or for choosing the threshold.
 5. Report results by case type and source quality, not only overall, since that is where the weak spots show.
 

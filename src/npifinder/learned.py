@@ -100,7 +100,6 @@ class LearnedScorer:
             )
         else:
             raise ValueError(f"Unknown model {model!r}; choose from {MODELS}")
-        self.model_name: ModelName = model
 
     def fit(self, pairs: Sequence[Pair], labels: Sequence[int]) -> LearnedScorer:
         """

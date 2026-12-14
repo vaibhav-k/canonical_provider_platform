@@ -13,6 +13,8 @@ from pathlib import Path
 import pandas as pd
 
 from .abstain import GuardedMatcher
+from .adjudicate import LLMAdjudicator
+from .embedding import EmbeddingMatcher
 from .learned import (
     MODELS,
     LearnedScorer,
@@ -20,8 +22,18 @@ from .learned import (
     pairs_from_labelled,
     pairs_from_valid_npis,
 )
-from .matchers import EnsembleMatcher, Matcher, pool_matcher, registry_matcher
+from .llm import LLMClient
+from .matchers import (
+    EnsembleMatcher,
+    Matcher,
+    pool_matcher,
+    registry_matcher,
+    registry_reference,
+)
+from .normalize import prepare
+from .npi import is_valid_npi
 from .scoring import rule_scorer
+from .settings import AdjudicatorSettings
 
 # Approaches that use the hand-weighted rules.
 RULE_APPROACHES = ("registry", "pool", "ensemble", "ensemble-plus")
@@ -29,8 +41,11 @@ RULE_APPROACHES = ("registry", "pool", "ensemble", "ensemble-plus")
 ML_APPROACHES = ("ml-labelled", "ml-distant")
 # The ensemble-plus predictions with a learned estimate of whether each is right.
 GUARDED_APPROACHES = ("ensemble-guarded",)
-# Every approach name ``build_matcher`` accepts.
+# Every offline approach: these need no Azure resources and run by default.
 APPROACHES = RULE_APPROACHES + ML_APPROACHES + GUARDED_APPROACHES
+# Approaches that call Azure OpenAI (``ensemble-llm`` the chat deployment, ``embedding``
+# the embeddings deployment). They are never run by default; ask for them by name.
+AZURE_APPROACHES = ("ensemble-llm", "embedding")
 
 
 def read_csv(path: Path) -> pd.DataFrame:
@@ -43,6 +58,37 @@ def read_csv(path: Path) -> pd.DataFrame:
     return pd.read_csv(path, dtype=str, keep_default_na=False)
 
 
+def _build_azure(
+    approach: str,
+    pool: pd.DataFrame,
+    registry: pd.DataFrame,
+    client: LLMClient | None,
+    threshold: float,
+    min_margin: float,
+    adjudicator: AdjudicatorSettings | None,
+) -> Matcher:
+    """Build ``ensemble-llm`` or ``embedding``; both need a model ``client``."""
+    if client is None:
+        raise ValueError(f"{approach} needs a model client (Azure OpenAI settings)")
+    if approach == "embedding":
+        reference = [r for r in prepare(registry_reference(registry)) if r["npi"]] + [
+            r for r in prepare(pool) if is_valid_npi(r["npi"])
+        ]
+        return EmbeddingMatcher(reference, client)
+    scorer = rule_scorer(plus=True)
+    reg, pol = registry_matcher(registry, scorer), pool_matcher(pool, scorer)
+    base = EnsembleMatcher([reg, pol], name="ensemble-plus")
+    return LLMAdjudicator(
+        base,
+        reg,
+        pol,
+        client,
+        threshold=threshold,
+        min_margin=min_margin,
+        settings=adjudicator,
+    )
+
+
 def build_matcher(
     approach: str,
     pool: pd.DataFrame,
@@ -50,6 +96,10 @@ def build_matcher(
     labelled_pairs: pd.DataFrame | None = None,
     model: ModelName = "logreg",
     exclude_npis: frozenset[str] = frozenset(),
+    client: LLMClient | None = None,
+    threshold: float = 0.85,
+    min_margin: float = 0.03,
+    adjudicator: AdjudicatorSettings | None = None,
 ) -> Matcher:
     """
     Build one of the approaches.
@@ -65,9 +115,14 @@ def build_matcher(
     * ``ensemble-guarded``: ensemble-plus predictions whose score is a learned estimate
       of the chance they are right (see ``abstain``); trained from pool records that
       carry a valid NPI, so it needs no hand labels.
+    * ``ensemble-llm``: ensemble-plus, with the predictions that would be rejected at
+      ``threshold`` and ``min_margin`` settled by the chat deployment (see
+      ``adjudicate``). Needs ``client``.
+    * ``embedding``: nearest neighbour by embedding similarity (see ``embedding``).
+      Needs ``client``.
 
     Args:
-        approach: One of ``APPROACHES``.
+        approach: One of ``APPROACHES`` or ``AZURE_APPROACHES``.
         pool: Source records; some carry a valid NPI and serve as the reference pool.
         registry: The registry, one row per NPI.
         labelled_pairs: Hand-labelled pairs (``record_id_a``, ``record_id_b``,
@@ -75,13 +130,19 @@ def build_matcher(
         model: Classifier for the ``ml-*`` approaches; ignored by the others.
         exclude_npis: NPIs ``ensemble-guarded`` must not train on (an evaluation
             passes its test providers); ignored by the others.
+        client: Model service for the Azure approaches; ignored by the others.
+        threshold: The score ``ensemble-llm`` treats as accepted; ignored by the others.
+        min_margin: The margin ``ensemble-llm`` treats as accepted; ignored by the
+            others.
+        adjudicator: Prompt, candidate count, minimum score and confidence scores for
+            ``ensemble-llm`` (from ``.env``); defaults are used when ``None``.
 
     Returns:
         A matcher whose ``predict`` returns ``PREDICTION_COLUMNS``.
 
     Raises:
-        ValueError: For an unknown approach or model, or for ``ml-labelled`` without
-            ``labelled_pairs``.
+        ValueError: For an unknown approach or model, for ``ml-labelled`` without
+            ``labelled_pairs``, or for an Azure approach without ``client``.
     """
     if approach == "registry":
         return registry_matcher(registry)
@@ -117,7 +178,13 @@ def build_matcher(
         return matcher
     if approach == "ensemble-guarded":
         return GuardedMatcher(registry, pool, exclude_npis=exclude_npis)
-    raise ValueError(f"Unknown approach {approach!r}; choose from {APPROACHES}")
+    if approach in AZURE_APPROACHES:
+        return _build_azure(
+            approach, pool, registry, client, threshold, min_margin, adjudicator
+        )
+    raise ValueError(
+        f"Unknown approach {approach!r}; choose from {APPROACHES + AZURE_APPROACHES}"
+    )
 
 
 def load_data_dir(data_dir: Path) -> dict[str, pd.DataFrame]:

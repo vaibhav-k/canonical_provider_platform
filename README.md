@@ -13,10 +13,12 @@ The code is small on purpose. Each approach is a *matcher* that proposes the bes
 | `ensemble` | Runs both and adds a small bonus when they propose the same NPI. A tie seen by the matcher behind the winner limits the margin. |
 | `ensemble-plus` | The ensemble with a better rule scorer: a different suffix or middle initial rules a candidate out, and a provider who moved or changed name is still matched when the other fields agree (score capped at 0.9). |
 | `ensemble-guarded` | The ensemble-plus predictions, but `score` is a learned estimate of the chance each one is right (not calibrated on real data), so a higher threshold means a more cautious system. Its margin is always 1, so `--min-margin` has no effect on it. Trained without hand labels from pool records that already carry a valid NPI, degraded at several levels (see `abstain.py`). Experimental: see [docs/results.md](docs/results.md#learned-accept-or-abstain-ensemble-guarded). |
+| `ensemble-llm` | **Azure OpenAI, opt-in.** The ensemble-plus predictions, except that a record the thresholds would reject (but whose best candidate scores at least 0.5) is shown to a chat model with its top candidates (three by default). The model may pick one or answer "none"; its confidence becomes the score (by default high 0.95, medium 0.80, low 0.50). Accepted predictions are never changed. See [Azure OpenAI](#azure-openai), including how to change the prompt. |
+| `embedding` | **Azure OpenAI, opt-in.** The NPI of the registry or pool row whose embedding is closest to the record's. Needs no blocking key, so it can find a provider the blocking misses. Its score is a cosine similarity, not calibrated like the others: choose the threshold with `--sweep` or `--tune`. |
 | `ml-labelled` | The same registry-plus-pool ensemble, but pairs are scored by a classifier trained on `labelled_pairs.csv` (hand-labelled match / non-match pairs). |
 | `ml-distant` | Same, but trained without hand labels: records that already carry a valid NPI are matches for their registry row, and look-alikes with other NPIs are non-matches. |
 
-Choose the classifier for the `ml-*` approaches with `--model logreg` (default) or `--model gbm`.
+Choose the classifier for the `ml-*` approaches with `--model logreg` (default) or `--model gbm`. The two Azure approaches are not in the default run, so `npifinder` needs no cloud resources; name them with `--approaches`.
 
 Scoring (`scoring.py`) is a weighted mean of last name, first name (nickname and initial aware), street, phone, suffix, specialty and ZIP, with weights 3, 2, 2, 2, 1.5, 1 and 0.5. Fields missing on either side are skipped. `ensemble-plus` also compares middle initials. A record is only compared with rows that share a cheap blocking key (same state and first three letters of the surname, same state and both initials, same phone, or same ZIP and house number), and rows in a different state are dropped.
 
@@ -31,6 +33,11 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | `scoring.py` | Rule-based pair scoring (`pair_score`, `pair_score_plus`, `rule_scorer`) |
 | `matchers.py` | Blocking index, `ReferenceMatcher`, registry and pool matchers, `EnsembleMatcher` |
 | `abstain.py` | `GuardedMatcher`: estimates whether each prediction is right, trained on degraded copies of the verified records |
+| `settings.py` | Reads every Azure OpenAI and adjudicator setting from the environment or `.env` and checks them |
+| `prompts.py` | The built-in instructions for the chat model (editable copy in `prompts/adjudicator_system.txt`) |
+| `llm.py` | The model interface (`LLMClient`), the Azure client, and the request budget |
+| `adjudicate.py` | `LLMAdjudicator`: sends borderline predictions to the chat deployment |
+| `embedding.py` | `EmbeddingMatcher`: nearest neighbour by embedding similarity |
 | `learned.py` | Classifier-based scorer (`LearnedScorer`) and the two ways of building training pairs |
 | `evaluate.py` | `decide` (threshold and margin), `metrics`, `threshold_sweep`, `confidence_intervals`, and the tuning split (`split_records`, `choose_operating_point`) |
 | `stress.py` | Degrades the registry, pool and test records (seeded) to test against messier data |
@@ -46,6 +53,8 @@ python -m venv .venv && source .venv/bin/activate
 python -m pip install -e ".[dev]"
 python -m pytest
 ```
+
+The Azure OpenAI approaches need two more packages, `openai` and `azure-identity`. `.[dev]` includes them; for a run-only install use `pip install -e ".[azure]"`.
 
 Checks (the `dev` extra installs all of these, including `pandas-stubs`, which pyright and mypy need to understand pandas; keep its version in step with your pandas):
 
@@ -105,15 +114,68 @@ The learned matchers do not beat the rule-based ensembles on this data; see [doc
 
 Read these with care. In the synthetic data the registry rows are clean copies of the true provider details, which makes the registry approach look better than it would against real NPPES. The weak spots show when you slice with `--slice case_type`: relatives at the same address and providers who moved score worst.
 
+## Azure OpenAI
+
+Two approaches call Azure OpenAI deployments. They are opt-in, and the rest of the package never touches the network.
+
+1. Create a chat deployment and an embeddings deployment in your Azure OpenAI or Foundry resource. `.env.example` suggests starting with a mini-tier chat model (it must support structured outputs) and `text-embedding-3-small`. Check the current model list and regions for your subscription.
+2. Copy `.env.example` to `.env` and fill in the endpoint and the two **deployment names** (the names you gave the deployments, not the model names).
+3. Sign in with `az login` and leave `AZURE_OPENAI_API_KEY` blank. The identity needs the `Cognitive Services OpenAI User` role on the resource; `Contributor` alone does not grant model access. Set a key only if Entra ID is not available.
+4. Check the wiring. This makes one embedding request and one chat request and exits:
+
+   ```bash
+   npifinder --check-azure
+   ```
+
+5. Run the approaches on the test files. The run prints how many model requests it used, and stops asking once it reaches `NPIFINDER_MAX_LLM_CALLS` (the records not yet asked keep their base predictions):
+
+   ```bash
+   npifinder --approaches ensemble-plus ensemble-llm --stress realistic --intervals
+   npifinder --approaches embedding --sweep
+   ```
+
+### The prompt and the other settings
+
+`ensemble-llm` sends the chat model a system prompt, then one user message per record. See exactly what a run will send, using your `.env`, with:
+
+```bash
+npifinder --show-prompt
+```
+
+It needs no Azure settings. The system prompt is the text in `src/npifinder/prompts.py`. To use your own wording, copy `prompts/adjudicator_system.txt`, edit it and set `NPIFINDER_LLM_PROMPT_FILE` to your copy. The user message lists the record and its numbered candidates, and the answer is forced into a JSON schema (a candidate number or `none`, a confidence, a short reason). Those two are part of the code, so a custom prompt should describe how to judge, not how to format the answer.
+
+Everything else is in `.env`, with a comment for each variable in `.env.example`:
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `AZURE_OPENAI_ENDPOINT`, `_CHAT_DEPLOYMENT`, `_EMBEDDING_DEPLOYMENT` | none | The resource and the two deployment names (required for the approach that uses them) |
+| `AZURE_OPENAI_API_KEY` | blank | Blank means Entra ID sign-in |
+| `AZURE_OPENAI_REASONING_EFFORT` | `low` | Sent with chat requests; blank sends nothing |
+| `AZURE_OPENAI_MAX_COMPLETION_TOKENS` | 4000 | Cap on one chat reply, reasoning included |
+| `AZURE_OPENAI_EMBEDDING_BATCH_SIZE` | 256 | Texts per embeddings request (at most 2048) |
+| `AZURE_OPENAI_TIMEOUT_SECONDS`, `_MAX_RETRIES` | SDK defaults | Per-request timeout and automatic retries |
+| `NPIFINDER_MAX_LLM_CALLS` | 2000 | Request budget for one run |
+| `NPIFINDER_LLM_PROMPT_FILE` | built-in prompt | Path to your system prompt |
+| `NPIFINDER_LLM_CANDIDATES` | 3 | Candidates shown per record (1 to 10) |
+| `NPIFINDER_LLM_MIN_SCORE` | 0.5 | Records whose best score is lower are not sent |
+| `NPIFINDER_LLM_SCORE_HIGH`, `_MEDIUM`, `_LOW` | 0.95, 0.80, 0.50 | Score earned by each confidence level; `--threshold` then decides acceptance |
+
+Bad values stop the run with one message naming every problem. `--threshold` and `--min-margin` stay command-line options because every approach shares them. Changing the prompt, the candidate count or the scores changes the results, so rerun the comparison and keep the numbers you quote tied to the settings that produced them.
+
+What is sent: for each adjudicated record, its normalised name, street, ZIP, state, phone and specialty, and the same fields of the candidates (three by default). For `embedding`, the same fields of every registry row and pool row with a valid NPI, once. Confirm that sending these to your Azure OpenAI resource is allowed for the data you run it on.
+
+**Results so far.** Both deployments passed `--check-azure`, and the comparison is in [docs/results.md](docs/results.md#azure-openai-approaches). On the realistic stress level, over three seeds, `ensemble-llm` with the shipped prompt answered about 1 to 1.5 points more records correctly than `ensemble-plus` at threshold 0.85 and 2 to 3 points more at 0.95, with the same wrong rate except one record in one run. The gain is small, a few records per run, and consistent in direction rather than statistically separate in any one run. On clean data `embedding` alone is below the rule ensembles. Most reasoning models reject `temperature`, so none is sent and repeat runs on the same input can differ slightly; the answer is constrained to a candidate or "none", and the budget caps the cost.
+
 ## Add your own approach
 
-Write a class with a `name` and a `predict(records)` method that returns the columns in `matchers.PREDICTION_COLUMNS` (`record_id`, `predicted_npi`, `score`, `margin`, `method`), register it in `pipeline.build_matcher`, and add its name to `APPROACHES`. To plug a trained scorer into the existing candidate search instead, pass a `scorer` (a function from a record and its candidates to one score each) to `ReferenceMatcher`; `learned.LearnedScorer` is an example. Candidates not yet tried include a Fellegi-Sunter model (for example Splink), an LLM adjudicator for the borderline cases the margin rule rejects, embedding-based candidate retrieval, and a better "not in the reference" check. `.env.example` lists the Azure OpenAI settings the adjudicator and an embedding retrieval step would need (a small chat model such as gpt-5.4-mini, and text-embedding-3-small); nothing in the code reads it yet.
+Write a class with a `name` and a `predict(records)` method that returns the columns in `matchers.PREDICTION_COLUMNS` (`record_id`, `predicted_npi`, `score`, `margin`, `method`), register it in `pipeline.build_matcher`, and add its name to `APPROACHES`. To plug a trained scorer into the existing candidate search instead, pass a `scorer` (a function from a record and its candidates to one score each) to `ReferenceMatcher`; `learned.LearnedScorer` is an example. Candidates not yet tried include a Fellegi-Sunter model (for example Splink) and a better "not in the reference" check. The LLM adjudicator and embedding retrieval exist (see [Azure OpenAI](#azure-openai)); they have a first single-run measurement only.
 
 ## Limits
 
 - Synthetic data only. Nothing here has been run against real NPPES or Perspecta data. `--stress` makes the data messier in controlled ways, but its levels are guesses, not measurements of real data.
 - On a sample of a few hundred records, "0 wrong" does not show the 0.5% target is met: the 95% interval for zero errors in 400 records reaches about 1%. Use `--intervals`.
 - The matchers always pick a best candidate. When the true provider is in neither the registry nor the pool, the best candidate is a look-alike, and the system can only avoid a wrong merge by abstaining. `ensemble-guarded` is a first attempt at detecting this. At a 0.95 threshold it makes about a third fewer wrong merges than ensemble-plus at the realistic stress level (0.61% against 0.90%) and about half as many at the harsh level, and both are still above the 0.5% target. At 0.85 it gains nothing at the realistic level. On clean data it makes wrong merges where the rules make none, and it is trained on degradations that are guesses.
+- `ensemble-llm` is measured on three seeds at two thresholds and `embedding` on one clean-data run (see [Azure OpenAI](#azure-openai)). The adjudicator can only help where the true provider is among the candidates, and it cannot fix a wrong merge caused by the true provider being absent from both references.
 - Weights and blocking keys are hand-set, not learned.
 - Matching is record against reference. It does not cluster providers or keep IDs stable between runs.
 - The synthetic test is easier than real life in two ways: the registry holds every true provider with clean details, and each hidden-NPI record's provider has at least one other record with a valid NPI in the pool. Real NPPES data and real pools will score lower.

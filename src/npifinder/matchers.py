@@ -139,26 +139,57 @@ class ReferenceMatcher:
         self._blocks = BlockIndex(self._rows)
         self._scorer = scorer or rule_scorer(weights)
 
-    def _best_two(self, record: Row) -> tuple[tuple[str, float] | None, float]:
-        """Return the best ``(npi, score)`` and the best score of any other NPI."""
+    def _ranked(self, record: Row) -> list[tuple[str, float, Row]]:
+        """
+        Score the plausible candidates and return the best row of each distinct NPI.
+
+        The list is sorted best first, ties broken by NPI so the order never depends on
+        the order the reference rows arrived in.
+        """
         candidates = [
             self._rows[i]
             for i in self._blocks.candidates(record)
             if same_state(record, self._rows[i])
         ]
-        best_by_npi: dict[str, float] = {}
+        best_by_npi: dict[str, tuple[float, Row]] = {}
         for row, score in zip(
             candidates,
             self._scorer(record, candidates) if candidates else [],
             strict=True,
         ):
-            if score > best_by_npi.get(row["npi"], -1.0):
-                best_by_npi[row["npi"]] = score
-        ranked = sorted(best_by_npi.items(), key=lambda kv: (-kv[1], kv[0]))
+            if score > best_by_npi.get(row["npi"], (-1.0, row))[0]:
+                best_by_npi[row["npi"]] = (score, row)
+        ranked = [(npi, score, row) for npi, (score, row) in best_by_npi.items()]
+        return sorted(ranked, key=lambda item: (-item[1], item[0]))
+
+    def _best_two(self, record: Row) -> tuple[tuple[str, float] | None, float]:
+        """Return the best ``(npi, score)`` and the best score of any other NPI."""
+        ranked = self._ranked(record)
         if not ranked:
             return None, 0.0
         runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
-        return ranked[0], runner_up
+        return (ranked[0][0], ranked[0][1]), runner_up
+
+    def top_candidates(
+        self, records: pd.DataFrame, k: int = 3
+    ) -> dict[str, list[tuple[str, float, Row]]]:
+        """
+        The ``k`` best distinct NPIs for each record, with their reference rows.
+
+        This is what an adjudicator needs to show a reviewer, human or model, the
+        alternatives behind a borderline prediction.
+
+        Args:
+            records: Records to match; ``record_id`` values must be unique.
+            k: How many distinct NPIs to keep per record.
+
+        Returns:
+            ``record_id`` to ``(npi, score, normalised reference row)``, best first.
+        """
+        _require_unique_ids(records)
+        return {
+            record["record_id"]: self._ranked(record)[:k] for record in prepare(records)
+        }
 
     def predict(self, records: pd.DataFrame) -> pd.DataFrame:
         """

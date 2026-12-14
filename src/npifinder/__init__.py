@@ -17,7 +17,10 @@ How the modules fit together, from the data to the result:
 * ``abstain``: learns when a prediction is likely right, so the system can abstain.
 * ``stress``: degrades the registry, pool and test records to make the data harder.
 * ``pipeline``: loads the data and builds an approach by name.
+* ``settings``, ``prompts``, ``llm``, ``adjudicate``, ``embedding``: the optional Azure
+  OpenAI approaches (``.env`` settings, the chat model's instructions, the request
+  budget, the borderline-record adjudicator and the embedding matcher).
 * ``cli``: the ``npifinder`` command that runs and compares approaches.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.5.0"
