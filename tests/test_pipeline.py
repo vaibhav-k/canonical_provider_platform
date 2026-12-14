@@ -1,0 +1,123 @@
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false
+# pyright: reportUnknownArgumentType=false
+"""Tests for building approaches by name, loading data and the learned-pair builders."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from factories import VALID_NPI, record, registry, training_pool, write_data_dir
+
+from npifinder.learned import LearnedScorer, pair_features, pairs_from_labelled
+from npifinder.matchers import PREDICTION_COLUMNS
+from npifinder.normalize import prepare
+from npifinder.pipeline import APPROACHES, build_matcher, load_data_dir, read_csv
+
+
+def labelled_pairs() -> pd.DataFrame:
+    """Two matches and two non-matches between the training pool's records."""
+    return pd.DataFrame(
+        {
+            "record_id_a": ["p0", "p1", "p0", "p1"],
+            "record_id_b": ["p0", "p1", "p2", "p2"],
+            "label": ["match", "match", "non_match", "non_match"],
+        }
+    )
+
+
+def test_every_offline_approach_builds_and_predicts() -> None:
+    """Each approach in ``APPROACHES`` returns one row with the usual columns."""
+    labelled = labelled_pairs()
+    for approach in APPROACHES:
+        matcher = build_matcher(
+            approach, training_pool(), registry(), labelled_pairs=labelled
+        )
+        out = matcher.predict(record(record_id="q1"))
+        assert list(out.columns) == PREDICTION_COLUMNS, approach
+        assert out["record_id"].tolist() == ["q1"], approach
+
+
+def test_an_unknown_approach_names_the_choices() -> None:
+    """A typo is a clear error that lists what is available."""
+    with pytest.raises(ValueError, match=r"Unknown approach 'regsitry'.*registry"):
+        build_matcher("regsitry", training_pool(), registry())
+
+
+def test_an_unknown_model_is_rejected_before_training() -> None:
+    """``ml-*`` approaches check the classifier name first."""
+    with pytest.raises(ValueError, match="Unknown model"):
+        build_matcher(
+            "ml-distant",
+            training_pool(),
+            registry(),
+            model="forest",  # type: ignore[arg-type]
+        )
+
+
+def test_ml_labelled_trains_on_the_labelled_pairs() -> None:
+    """The labelled approach builds and names itself after its classifier."""
+    matcher = build_matcher(
+        "ml-labelled", training_pool(), registry(), labelled_pairs=labelled_pairs()
+    )
+    assert matcher.name == "ml-labelled-logreg"
+
+
+def test_load_data_dir_reads_the_required_files_and_optional_pairs(
+    tmp_path: Path,
+) -> None:
+    """``labelled_pairs`` appears only when the file exists."""
+    write_data_dir(tmp_path)
+    assert sorted(load_data_dir(tmp_path)) == [
+        "answer_key",
+        "npi_registry",
+        "source_records",
+    ]
+    labelled_pairs().to_csv(tmp_path / "labelled_pairs.csv", index=False)
+    assert "labelled_pairs" in load_data_dir(tmp_path)
+
+
+def test_load_data_dir_names_the_missing_file(tmp_path: Path) -> None:
+    """A folder without the required CSVs fails on the first one it cannot find."""
+    with pytest.raises(FileNotFoundError, match="source_records"):
+        load_data_dir(tmp_path)
+
+
+def test_read_csv_keeps_leading_zeros_and_empty_cells(tmp_path: Path) -> None:
+    """Everything is text: a ZIP keeps its leading zero and a blank stays blank."""
+    path = tmp_path / "x.csv"
+    path.write_text("zip,npi\n01234,\n", encoding="utf-8")
+    frame = read_csv(path)
+    assert frame["zip"].tolist() == ["01234"]
+    assert frame["npi"].tolist() == [""]
+
+
+def test_labelled_pairs_become_training_pairs_with_binary_labels() -> None:
+    """``match`` is 1 and anything else is 0, in file order."""
+    pairs, labels = pairs_from_labelled(labelled_pairs(), training_pool())
+    assert labels == [1, 1, 0, 0]
+    assert len(pairs) == 4
+    assert pairs[2][0]["record_id"] == "p0"
+    assert pairs[2][1]["record_id"] == "p2"
+
+
+def test_the_learned_scorer_rejects_mismatched_training_data() -> None:
+    """Pairs and labels must line up."""
+    pairs = [(prepare(record())[0], prepare(record())[0])]
+    with pytest.raises(ValueError, match="same length"):
+        LearnedScorer("logreg").fit(pairs, [1, 0])
+
+
+def test_a_pair_feature_vector_has_a_fixed_length() -> None:
+    """Every pair, similar or not, yields the same number of features."""
+    a = prepare(record())[0]
+    b = prepare(record(last_name="Zed", phone="", zip=""))[0]
+    assert len(pair_features(a, a)) == len(pair_features(a, b))
+
+
+def test_the_pool_matcher_still_finds_a_provider_via_its_pool_record() -> None:
+    """A record that matches a valid-NPI pool record gets that NPI from ``pool``."""
+    pool = record(record_id="p1", npi=VALID_NPI)
+    row = build_matcher("pool", pool, registry()).predict(record()).iloc[0]
+    assert row["predicted_npi"] == VALID_NPI

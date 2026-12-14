@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import inspect
+import re
 from pathlib import Path
 
-import tomllib
-
+import npifinder
 from npifinder import defaults
 from npifinder.adjudicate import LLMAdjudicator
 from npifinder.cli import build_parser
@@ -18,16 +18,38 @@ from npifinder.settings import AdjudicatorSettings, AzureSettings
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _project_table() -> str:
+    """The ``[project]`` section of ``pyproject.toml``, up to the next table.
+
+    Read as text because ``tomllib`` only exists from Python 3.11 and the package
+    supports 3.10; the two facts needed here have a fixed, simple shape.
+    """
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r"^\[project\]\n(.*?)(?=^\[)", text, re.DOTALL | re.MULTILINE)
+    assert match, "pyproject.toml has no [project] table"
+    return match.group(1)
+
+
 def _default(function: object, name: str) -> object:
     """The default value of parameter ``name`` of ``function``."""
     return inspect.signature(function).parameters[name].default  # type: ignore[arg-type]
 
 
+def test_the_package_version_matches_pyproject() -> None:
+    """``npifinder.__version__`` and the version in ``pyproject.toml`` agree."""
+    found = re.search(r'^version = "([^"]+)"', _project_table(), re.MULTILINE)
+    assert found, "pyproject.toml has no version"
+    assert npifinder.__version__ == found.group(1)
+
+
 def test_requirements_txt_matches_pyproject_dependencies() -> None:
     """``requirements.txt`` lists exactly the runtime dependencies of the package."""
-    pinned = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
-        "project"
-    ]["dependencies"]
+    block = re.search(
+        r"^dependencies = \[\n(.*?)^\]", _project_table(), re.DOTALL | re.MULTILINE
+    )
+    assert block, "pyproject.toml has no dependencies list"
+    pinned = re.findall(r'"([^"]+)"', block.group(1))
+    assert pinned, "the dependencies list is empty"
     lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
     listed = [x.strip() for x in lines if x.strip() and not x.startswith("#")]
     assert sorted(listed) == sorted(pinned)

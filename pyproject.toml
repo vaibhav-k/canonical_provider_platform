@@ -44,6 +44,8 @@ dev = [
     "openai>=1.109,<4",
     "azure-identity>=1.17,<2",
     "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "hypothesis>=6.100",
     "mypy>=1.10",
     "pandas-stubs>=2.0",
     "pyright>=1.1",
@@ -59,6 +61,24 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+# Unknown markers or config keys are errors, and every skip or failure is listed.
+addopts = "-ra --strict-markers --strict-config"
+# A warning is a bug until shown otherwise.
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["npifinder"]
+branch = true
+
+[tool.coverage.report]
+# The gate: statement and branch coverage together must not fall below this.
+fail_under = 95
+show_missing = true
+skip_covered = true
+exclude_also = [
+    'if __name__ == "__main__":',
+    "\\.\\.\\.$",  # Protocol method bodies
+]
 
 [tool.mypy]
 mypy_path = ["src", "tests"]

@@ -10,14 +10,13 @@ checked exactly.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pandas as pd
 import pytest
-from test_npifinder import VALID_NPI, record, registry, training_pool
+from factories import VALID_NPI, StubClient, record, registry, training_pool
 
 from npifinder import cli
 from npifinder.adjudicate import LLMAdjudicator, describe_prompt
@@ -52,38 +51,6 @@ SETTINGS = AzureSettings(
     embedding_deployment="embed-dep",
     reasoning_effort="low",
 )
-
-
-class StubClient:
-    """A model service that answers from fixed settings and records what it was sent."""
-
-    def __init__(self, choice: str = "1", confidence: str = "high") -> None:
-        """Answer every chat request with ``choice`` and ``confidence``."""
-        self.choice = choice
-        self.confidence = confidence
-        self.systems: list[str] = []
-        self.prompts: list[str] = []
-        self.schemas: list[dict[str, Any]] = []
-        self.fail = False
-
-    def choose(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
-        """Record the request and return the canned answer."""
-        if self.fail:
-            raise LLMError("bad reply")
-        self.systems.append(system)
-        self.prompts.append(user)
-        self.schemas.append(schema)
-        return {"choice": self.choice, "confidence": self.confidence, "reason": "x"}
-
-    def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        """Embed by hashing character trigrams into 64 buckets."""
-        out: list[list[float]] = []
-        for text in texts:
-            vec = [0.0] * 64
-            for i in range(len(text) - 2):
-                vec[sum(ord(c) for c in text[i : i + 3]) % 64] += 1.0
-            out.append(vec)
-        return out
 
 
 def test_dotenv_parsing() -> None:

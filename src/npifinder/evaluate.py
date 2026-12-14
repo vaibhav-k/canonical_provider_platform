@@ -173,7 +173,7 @@ def outcomes(
     ]
 
 
-def _wilson(successes: int, n: int, z: float = 1.96) -> tuple[float, float]:
+def wilson_interval(successes: int, n: int, z: float = 1.96) -> tuple[float, float]:
     """Return the 95% Wilson score interval for ``successes`` out of ``n``."""
     if n == 0:
         return 0.0, 1.0
@@ -212,7 +212,7 @@ def confidence_intervals(
     }
     out: list[dict[str, object]] = []
     for metric, k in counts.items():
-        low, high = _wilson(k, n)
+        low, high = wilson_interval(k, n)
         out.append(
             {"metric": metric, "value": k / n if n else 0.0, "low": low, "high": high}
         )

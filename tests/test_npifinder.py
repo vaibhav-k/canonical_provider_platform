@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from factories import VALID_NPI, record, registry, training_pool, write_data_dir
 
 from npifinder.evaluate import decide, metrics
 from npifinder.learned import (
@@ -39,70 +40,6 @@ from npifinder.normalize import (
 )
 from npifinder.npi import is_valid_npi
 from npifinder.pipeline import build_matcher
-
-VALID_NPI = "1234567893"  # standard NPI check-digit example
-
-
-def registry() -> pd.DataFrame:
-    """A three-provider registry; Robert Patel Sr and Jr share an address and phone."""
-    return pd.DataFrame(
-        [
-            {
-                "npi": VALID_NPI,
-                "first_name": "Robert",
-                "last_name": "Patel",
-                "suffix": "Sr",
-                "specialty": "Cardiology",
-                "practice_address": "12 Oak Street",
-                "city": "Dallas",
-                "state": "TX",
-                "zip": "75001",
-                "phone": "214-555-0101",
-            },
-            {
-                "npi": "1000000004",
-                "first_name": "Robert",
-                "last_name": "Patel",
-                "suffix": "Jr",
-                "specialty": "Cardiology",
-                "practice_address": "12 Oak Street",
-                "city": "Dallas",
-                "state": "TX",
-                "zip": "75001",
-                "phone": "214-555-0101",
-            },
-            {
-                "npi": "1000000012",
-                "first_name": "Maria",
-                "last_name": "Lopez",
-                "suffix": "",
-                "specialty": "Pediatrics",
-                "practice_address": "9 Elm Avenue",
-                "city": "Austin",
-                "state": "TX",
-                "zip": "78701",
-                "phone": "512-555-0102",
-            },
-        ]
-    )
-
-
-def record(**overrides: str) -> pd.DataFrame:
-    """One source record for Bob Patel Sr; keyword arguments replace its fields."""
-    base = {
-        "record_id": "r1",
-        "npi": "",
-        "first_name": "Bob",
-        "last_name": "Patel",
-        "suffix": "Sr",
-        "specialty": "Cardiology",
-        "address": "12 OAK ST",
-        "city": "Dallas",
-        "state": "TX",
-        "zip": "75001-1234",
-        "phone": "(214) 555-0101",
-    }
-    return pd.DataFrame([{**base, **overrides}])
 
 
 def test_npi_check_digit() -> None:
@@ -230,25 +167,7 @@ def test_cli_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     """The command runs on small CSV files, prints results and saves predictions."""
     from npifinder.cli import main
 
-    reg = registry()
-    pool = record(record_id="p1", npi=VALID_NPI)
-    test = record(record_id="t1")
-    key = pd.DataFrame(
-        {
-            "record_id": ["t1"],
-            "true_npi": [VALID_NPI],
-            "quality_tier": ["A"],
-            "case_type": ["standard"],
-        }
-    )
-    for name, frame in {
-        "source_records": pool,
-        "npi_registry": reg,
-        "answer_key": key,
-        "hidden_npi_test": test,
-        "no_npi_test": test,
-    }.items():
-        frame.to_csv(tmp_path / f"{name}.csv", index=False)
+    write_data_dir(tmp_path)
 
     main(
         [
@@ -268,35 +187,6 @@ def test_cli_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
         tmp_path / "out" / "ensemble_hidden_npi.csv", dtype=str, keep_default_na=False
     )
     assert saved["decided_npi"].tolist() == [VALID_NPI]
-
-
-def training_pool() -> pd.DataFrame:
-    """Source records that carry valid NPIs, for the distant-supervision builder."""
-    rows: list[dict[str, str]] = []
-    for i, (npi, first, last) in enumerate(
-        [
-            (VALID_NPI, "Robert", "Patel"),
-            ("1000000004", "Robert", "Patel"),
-            ("1000000012", "Maria", "Lopez"),
-        ]
-    ):
-        rows.append(
-            {
-                "record_id": f"p{i}",
-                "npi": npi,
-                "first_name": first,
-                "last_name": last,
-                "suffix": "",
-                "specialty": "Cardiology",
-                "address": "12 Oak Street",
-                "suite": "",
-                "city": "Dallas",
-                "state": "TX",
-                "zip": "75001",
-                "phone": "214-555-0101",
-            }
-        )
-    return pd.DataFrame(rows)
 
 
 def test_pair_features_has_similarity_and_missing_flag_per_field() -> None:

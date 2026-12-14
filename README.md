@@ -58,14 +58,36 @@ python -m pytest
 
 The Azure OpenAI approaches need two more packages, `openai` and `azure-identity`. `.[dev]` includes them; for a run-only install use `pip install -e ".[azure]"`.
 
-Checks (the `dev` extra installs all of these, including `pandas-stubs`, which pyright and mypy need to understand pandas; keep its version in step with your pandas):
+Checks (the `dev` extra installs all of these, including `pandas-stubs`, which pyright and mypy need to understand pandas; keep its version in step with your pandas). One command runs every gate in the order that fails fastest, and CI runs the same command:
 
 ```bash
-python -m ruff check . && python -m ruff format --check .
-python -m pyright     # strict mode, configured in pyproject.toml
-python -m mypy .
-python -m pytest
+python scripts/check.py          # lint, format, tests, mypy, pyright, coverage
+python scripts/check.py --fast   # lint, format and tests only
 ```
+
+## Tests
+
+The tests need no data folder, no network and no credentials: they run on tiny hand-made tables, and Azure is replaced by a stub. They are hermetic, so any `AZURE_OPENAI_*` or `NPIFINDER_*` variable in your shell is ignored while they run. Warnings count as failures.
+
+| File | What it covers |
+| --- | --- |
+| `test_npifinder.py` | Normalisation, scoring, matchers, ensemble, decisions, metrics, the learned scorers |
+| `test_properties.py` | Property tests (`hypothesis`): NPI check digit against an independent implementation, idempotent normalisation, score bounds and symmetry, the decision bar, Wilson intervals |
+| `test_evaluate.py` | Sweep, operating-point choice, the tuning split |
+| `test_pipeline.py` | Building every approach by name, loading data, labelled pairs |
+| `test_cli.py` | Every command-line flag, end to end, including `--check-azure`, `--recall` and the Azure approaches against a stub |
+| `test_azure.py` | Settings, the budget, the SDK wrapper, the adjudicator, the embedding matcher |
+| `test_abstain.py`, `test_recall.py`, `test_stress.py` | The guarded matcher, retrieval recall, degradation |
+| `test_defaults.py` | One source of truth for shared defaults; `requirements.txt` matches `pyproject.toml` |
+
+`factories.py` holds the shared tables and `StubClient`; `conftest.py` sets the `hypothesis` profile and clears the environment.
+
+```bash
+python -m pytest --cov                        # coverage report; fails below 95% (statements and branches)
+HYPOTHESIS_PROFILE=thorough python -m pytest tests/test_properties.py   # 2000 examples per property
+```
+
+The tests check behaviour on small cases. Accuracy on realistic data is measured by the `npifinder` command, not by the tests (see [Results](#results-on-the-synthetic-data-threshold-085-margin-003)).
 
 Pylance picks up the same strict settings from `pyproject.toml`. Select the `.venv` interpreter so it can see the pandas stubs; without them it reports pandas calls as unknown. `evaluate.py` and the tests relax three "unknown type" checks (see the comment at the top of each file) because some pandas-stubs releases leave `DataFrame.copy`, `merge` and `groupby` untyped.
 

@@ -10,3 +10,7 @@ outputs/
 .mypy_cache/
 .env
 !.env.example
+.hypothesis/
+.coverage
+htmlcov/
+coverage.xml

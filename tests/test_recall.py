@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from factories import VALID_NPI, record, registry, training_pool
 from test_azure import StubClient
-from test_npifinder import VALID_NPI, record, registry, training_pool
 
 from npifinder import cli
 from npifinder.embedding import EmbeddingMatcher

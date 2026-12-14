@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-from test_npifinder import VALID_NPI, registry, training_pool
+from factories import VALID_NPI, registry, training_pool
 
 from npifinder import abstain, matchers
 from npifinder.abstain import FEATURES, GuardedMatcher, training_data
