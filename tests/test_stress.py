@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 import pytest
@@ -123,7 +125,8 @@ def test_confidence_interval_for_zero_errors_is_not_zero() -> None:
         {"record_id": [str(i) for i in range(n)], "decided_npi": ["X"] * n}
     )
     key = pd.DataFrame({"record_id": decided["record_id"], "true_npi": ["X"] * n})
-    wrong = confidence_intervals(decided, key).set_index("metric").loc["wrong_rate"]
+    row = confidence_intervals(decided, key).set_index("metric").loc["wrong_rate"]
+    wrong = cast("Mapping[str, float]", row)  # a Series, read like a mapping
     assert wrong["value"] == 0.0
     assert wrong["low"] == 0.0
     assert wrong["high"] == pytest.approx(0.0095, abs=0.0005)
