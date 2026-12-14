@@ -19,6 +19,7 @@ The correct answers sit in `answer_key.csv` and are never used by the matchers. 
 - **pool:** copies the NPI from other source records that look like the same provider and already carry a valid NPI.
 - **ensemble:** runs both. An NPI that both propose gets a small bonus, and the score is capped at 1. If any matcher behind the winning NPI had a near-tie at the top, the ensemble's margin is capped by it, so agreement from a second matcher cannot hide a tie.
 - **ensemble-plus:** the same ensemble with a smarter rule scorer (see [Rule improvements](#rule-improvements)).
+- **ensemble-guarded:** the ensemble-plus predictions with a learned estimate of "is this one right?" in place of the score (see [Learned accept-or-abstain](#learned-accept-or-abstain-ensemble-guarded)).
 - **ml-labelled** and **ml-distant:** the same registry-plus-pool ensemble, but each pair of records is scored by a trained classifier instead of the hand-set weights (see [Learned matchers](#learned-matchers)).
 
 ## How a decision is made
@@ -54,10 +55,14 @@ The tool keeps the NPI only if the score is at least `--threshold` (0.85) and th
 | ensemble | no_npi | 91.7% | 100% | 91.7% | 0.0% |
 | ensemble-plus | hidden_npi | 97.3% | 100% | 97.3% | 0.0% |
 | ensemble-plus | no_npi | 93.3% | 100% | 93.3% | 0.0% |
+| ensemble-guarded | hidden_npi | 99.3% | 98.7% | 98.0% | 1.3% |
+| ensemble-guarded | no_npi | 95.3% | 99.7% | 95.0% | 0.3% |
+
+The learned matchers are in [their own section](#learned-matchers). `ensemble-guarded` has the highest coverage here, and the only wrong merges among the rule-based approaches on clean data (see [its section](#learned-accept-or-abstain-ensemble-guarded)).
 
 What to take from it:
 
-1. **ensemble-plus is the best overall, and made no wrong merges on either test.** It answers more records than the plain ensemble (97.3% vs 96.0% on hidden-NPI, 93.3% vs 91.7% on no-NPI).
+1. **ensemble-plus is the best of the rule-based approaches, and made no wrong merges on either test.** It answers more records than the plain ensemble (97.3% vs 96.0% on hidden-NPI, 93.3% vs 91.7% on no-NPI).
 2. **The registry alone is almost as good in this data.** It gets 93.0% on no-NPI with no errors. That is because the synthetic registry is clean and complete. Do not expect this on real NPPES data, where the pool and the ensemble should matter more.
 3. **Pool alone is risky on records with no NPI.** It leaves almost a quarter of them blank and gets 2.7% of all records wrong. It copies from other records, and messy records have fewer clean partners.
 4. **The no-NPI test is somewhat harder.** Every approach scores lower on it than on hidden-NPI. The gap is small here, so do not expect it to stay small on real data.
@@ -212,6 +217,28 @@ What to take from it:
 4. **The learned matchers are safer but answer far fewer records.** ml-distant keeps wrong merges at 0.2% to 0.3% at the realistic level, but only answers about 56% to 65% of records correctly, probably because its probabilities fall when a street or phone is missing, which its training pairs rarely show (not tested). The rule ensembles answer more but make more wrong merges. Neither is acceptable by itself.
 5. **Changing the threshold does not fix it.** Using `--tune` (threshold and margin chosen on half the records, results reported on the other half), ensemble-plus at the realistic level (seed 0) still makes 1.5% (hidden-NPI) and 1.4% (no-NPI) wrong merges on the locked half. A 0.5% budget is under one error in a 150-record tuning half, so it cannot be tuned reliably there, and a higher threshold does not help when the look-alike matches well.
 
+## Learned accept-or-abstain (ensemble-guarded)
+
+The stress test showed that most wrong merges are look-alikes accepted because the true provider is not in the references. `ensemble-guarded` tries to catch them. It keeps the ensemble-plus predictions but replaces the score with a classifier's estimate of the chance the prediction is right. The classifier sees what the rules throw away: the total weight of the fields that could be compared, how many of them agree, how many registry rows share the surname and state, whether the registry and the pool propose the same NPI, and whether the record has any phone or street.
+
+It needs no answer key. Up to 3000 pool records that already carry a valid NPI are treated as test records: their NPI is hidden, they leave the pool, and the data is degraded at each of the four stress levels. The hidden NPI says whether the matcher was right. In this evaluation the NPIs of the test providers are kept out of training. Building it takes a few seconds.
+
+Mean of three seeds over both test files (700 records), correct rate / wrong rate. Every figure comes from `npifinder --approaches ensemble-plus ensemble-guarded --stress LEVEL --seed N --threshold T` with the default margin of 0.03 (the guarded matcher's margin is always 1, so the margin rule changes nothing for it):
+
+| Level | ensemble-plus, threshold 0.85 | ensemble-plus, threshold 0.95 | guarded, threshold 0.85 | guarded, threshold 0.95 |
+| --- | --- | --- | --- | --- |
+| none | 95.6% / 0.00% | 94.6% / 0.00% | 96.7% / 0.87% | 92.9% / 0.70% |
+| mild | 94.7% / 0.29% | 92.3% / 0.14% | 95.0% / 0.97% | 91.7% / 0.45% |
+| realistic | 89.2% / 1.48% | 82.6% / 0.90% | 89.2% / 1.48% | 84.3% / 0.61% |
+| harsh | 77.1% / 3.11% | 66.0% / 1.38% | 76.3% / 1.78% | 66.6% / 0.75% |
+
+What to take from it:
+
+1. **At a high threshold and heavy degradation it helps.** At 0.95 guarded makes about a third fewer wrong merges than ensemble-plus at the realistic level (0.61% against 0.90%) and about 45% fewer at the harsh level (0.75% against 1.38%), with the same or a slightly higher correct rate. At 0.85 the realistic level shows no gain, and at the harsh level the fewer wrong merges come with 0.8 points less correct rate.
+2. **It does not reach the 0.5% target** at the realistic or harsh levels, and **it is worse on clean data**: 0.7% to 0.9% wrong merges where the rules make none, and up to 1.7 points lower correct rate at 0.95 (clean data). It learns a balance between the conditions it was trained on. When the real data is cleaner than the training mix, it will be over-cautious in some places and still make wrong merges in others; when it is messier, it will not be cautious enough.
+3. **The gain from not needing an answer key has a price.** An earlier experiment (not part of the command line) trained the classifier on half of the test records themselves and reached 0.4% wrong at 87.0% correct at the realistic level and a 0.95 threshold. The version here, which learns only from the pool, reaches 0.61% at 84.3%. Expect real-data results to fall short of the in-distribution numbers in the same way.
+4. **What this does and does not show.** The training conditions are the stress levels, which are guesses. A classifier trained only on clean data was far worse, with wrong merges of 5% at the realistic level in one split, so the guesses matter. Real verified records, degraded in ways measured from real NPPES data, are the proper next step.
+
 ## Confidence intervals
 
 `--intervals` adds 95% Wilson intervals for coverage, correct rate and wrong rate. On the clean data, ensemble-plus has a correct rate of 97.3% (95.1% to 98.5%) on hidden-NPI and 93.3% (89.9% to 95.6%) on no-NPI. The plain ensemble's intervals (93.6% to 97.5%, and 88.0% to 94.3%) overlap them. The two are compared on the same records, which makes the gap more reliable than the overlap suggests, but the gap is still 1 to 2 points on about 300 to 400 records.
@@ -229,8 +256,8 @@ Zero wrong merges in 400 records gives a 95% interval of 0% to 1.0% for the wron
 ## What to do next
 
 1. Run the same comparison on a real sample once Perspecta provides one. Until then, use `--stress realistic` as the working estimate and report the intervals.
-2. Add a check for "the true provider is not in the references" so the matchers abstain instead of accepting a look-alike. This is where most stress-test wrong merges come from, so it is the most valuable next experiment.
-3. Try a probabilistic record-linkage package (for example Splink) or an LLM check for borderline cases as another approach, and compare it using the same tables. Neither has been built or tried here.
+2. Improve the "the true provider is not in the references" check. `ensemble-guarded` is a first version; it needs training data whose degradation is measured from real NPPES and Perspecta data, not guessed.
+3. Try a probabilistic record-linkage package (for example Splink) or an LLM check for borderline cases as another approach, and compare it using the same tables. Neither has been built or tried here. `.env.example` lists the Azure OpenAI settings an LLM check or embedding retrieval would need; nothing reads it yet. Before building either, measure how often the true provider is never among the candidates (with and without typos): that sets how much a better retrieval step can add.
 4. Train the learned matchers on the real verified records, and score them on a holdout that is not used for training or for choosing the threshold.
 5. Report results by case type and source quality, not only overall, since that is where the weak spots show.
 
@@ -247,4 +274,5 @@ npifinder --approaches ml-distant --model gbm --slice case_type  # trees, by kin
 npifinder --approaches ensemble-plus --sweep                     # threshold trade-off for the best rules
 npifinder --stress realistic --seed 0 --intervals              # messier data, with intervals
 npifinder --stress realistic --tune                            # threshold chosen on one half, reported on the other
+npifinder --approaches ensemble-plus ensemble-guarded --stress realistic --threshold 0.95   # the guarded comparison (one seed)
 ```

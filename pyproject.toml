@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "npi-finder"
-version = "0.2.0"
+version = "0.3.0"
 description = "Compare approaches for recovering missing or invalid NPIs on provider records"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -53,7 +53,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.mypy]
-mypy_path = "src"
+mypy_path = ["src", "tests"]
 explicit_package_bases = true
 warn_unused_ignores = true
 

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from .abstain import GuardedMatcher
 from .learned import (
     MODELS,
     LearnedScorer,
@@ -26,8 +27,10 @@ from .scoring import rule_scorer
 RULE_APPROACHES = ("registry", "pool", "ensemble", "ensemble-plus")
 # Approaches that train a classifier to do the scoring.
 ML_APPROACHES = ("ml-labelled", "ml-distant")
+# The ensemble-plus predictions with a learned estimate of whether each is right.
+GUARDED_APPROACHES = ("ensemble-guarded",)
 # Every approach name ``build_matcher`` accepts.
-APPROACHES = RULE_APPROACHES + ML_APPROACHES
+APPROACHES = RULE_APPROACHES + ML_APPROACHES + GUARDED_APPROACHES
 
 
 def read_csv(path: Path) -> pd.DataFrame:
@@ -46,6 +49,7 @@ def build_matcher(
     registry: pd.DataFrame,
     labelled_pairs: pd.DataFrame | None = None,
     model: ModelName = "logreg",
+    exclude_npis: frozenset[str] = frozenset(),
 ) -> Matcher:
     """
     Build one of the approaches.
@@ -58,6 +62,9 @@ def build_matcher(
     * ``ml-labelled``: the ensemble with a classifier trained on ``labelled_pairs``.
     * ``ml-distant``: the same, trained from pool records that already carry a valid
       NPI, so it needs no hand labels.
+    * ``ensemble-guarded``: ensemble-plus predictions whose score is a learned estimate
+      of the chance they are right (see ``abstain``); trained from pool records that
+      carry a valid NPI, so it needs no hand labels.
 
     Args:
         approach: One of ``APPROACHES``.
@@ -66,6 +73,8 @@ def build_matcher(
         labelled_pairs: Hand-labelled pairs (``record_id_a``, ``record_id_b``,
             ``label``); required by ``ml-labelled`` only.
         model: Classifier for the ``ml-*`` approaches; ignored by the others.
+        exclude_npis: NPIs ``ensemble-guarded`` must not train on (an evaluation
+            passes its test providers); ignored by the others.
 
     Returns:
         A matcher whose ``predict`` returns ``PREDICTION_COLUMNS``.
@@ -106,6 +115,8 @@ def build_matcher(
         )
         matcher.name = f"{approach}-{model}"
         return matcher
+    if approach == "ensemble-guarded":
+        return GuardedMatcher(registry, pool, exclude_npis=exclude_npis)
     raise ValueError(f"Unknown approach {approach!r}; choose from {APPROACHES}")
 
 

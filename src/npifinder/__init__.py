@@ -14,9 +14,10 @@ How the modules fit together, from the data to the result:
 * ``learned``: the same scoring step, but with a trained classifier.
 * ``evaluate``: applies a confidence threshold, scores the decisions, adds
   confidence intervals and picks a threshold on a separate tuning split.
+* ``abstain``: learns when a prediction is likely right, so the system can abstain.
 * ``stress``: degrades the registry, pool and test records to make the data harder.
 * ``pipeline``: loads the data and builds an approach by name.
 * ``cli``: the ``npifinder`` command that runs and compares approaches.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

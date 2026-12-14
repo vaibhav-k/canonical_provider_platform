@@ -8,3 +8,5 @@ data/*.csv
 outputs/
 .ruff_cache/
 .mypy_cache/
+.env
+!.env.example

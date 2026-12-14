@@ -245,7 +245,7 @@ def pool_matcher(
     return ReferenceMatcher(name, valid, scorer=scorer)
 
 
-def _prediction_lookup(pred: pd.DataFrame) -> dict[str, tuple[str, float, float]]:
+def prediction_lookup(pred: pd.DataFrame) -> dict[str, tuple[str, float, float]]:
     """Map ``record_id`` to ``(predicted_npi, score, margin)`` as plain Python types."""
     ids: list[Any] = pred["record_id"].tolist()
     npis: list[Any] = pred["predicted_npi"].tolist()
@@ -315,7 +315,7 @@ class EnsembleMatcher:
             when no matcher proposed anything.
         """
         _require_unique_ids(records)
-        frames = [_prediction_lookup(m.predict(records)) for m in self.matchers]
+        frames = [prediction_lookup(m.predict(records)) for m in self.matchers]
         out: list[tuple[str, str, float, float, str]] = []
         for record_id in frames[0]:
             support: dict[str, list[float]] = defaultdict(list)

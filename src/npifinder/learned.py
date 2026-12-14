@@ -58,7 +58,7 @@ def pair_features(a: Row, b: Row) -> list[float]:
     return values
 
 
-class _Classifier(Protocol):
+class Classifier(Protocol):
     """The slice of the scikit-learn estimator API this module relies on."""
 
     def fit(self, features: object, labels: object) -> object: ...
@@ -88,12 +88,12 @@ class LearnedScorer:
             ValueError: If ``model`` is not one of ``MODELS``.
         """
         if model == "logreg":
-            self._model: _Classifier = cast(
-                "_Classifier", LogisticRegression(max_iter=1000)
+            self._model: Classifier = cast(
+                "Classifier", LogisticRegression(max_iter=1000)
             )
         elif model == "gbm":
             self._model = cast(
-                "_Classifier",
+                "Classifier",
                 HistGradientBoostingClassifier(
                     max_depth=3, max_iter=100, random_state=seed
                 ),

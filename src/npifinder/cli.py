@@ -156,6 +156,8 @@ def main(argv: list[str] | None = None) -> None:
             f"{stressed.recoverable:.1%} of test records still have their true NPI "
             "in the registry or the pool; that is the ceiling for correct rate."
         )
+    # The guarded approach trains on pool records; keep the test providers out of it.
+    held_out = frozenset(str(n) for n in data["answer_key"]["true_npi"].tolist())
     for approach in args.approaches:
         matcher = build_matcher(
             approach,
@@ -163,6 +165,7 @@ def main(argv: list[str] | None = None) -> None:
             registry,
             labelled_pairs=data.get("labelled_pairs"),
             model=args.model,
+            exclude_npis=held_out,
         )
         for test_name, records in tests.items():
             raw = matcher.predict(records)

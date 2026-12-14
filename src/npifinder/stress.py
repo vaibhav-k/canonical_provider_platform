@@ -89,12 +89,12 @@ def _rows(df: pd.DataFrame) -> tuple[list[str], list[list[Any]]]:
     return [str(c) for c in df.columns], values
 
 
-def _frame(columns: list[str], rows: Rows) -> pd.DataFrame:
+def rows_to_frame(columns: list[str], rows: Rows) -> pd.DataFrame:
     """Build a text-only frame from row dicts, keeping the column order."""
     return pd.DataFrame(rows, columns=pd.Index(columns))
 
 
-def _as_dicts(df: pd.DataFrame) -> tuple[list[str], Rows]:
+def as_dicts(df: pd.DataFrame) -> tuple[list[str], Rows]:
     """Read a frame as a list of ``{column: text}`` dicts."""
     columns, values = _rows(df)
     return columns, [
@@ -127,7 +127,7 @@ def _degrade_registry(
     registry: pd.DataFrame, gone: set[str], stale: set[str], rng: random.Random
 ) -> tuple[list[str], Rows]:
     """Remove the ``gone`` providers and give the ``stale`` ones another address."""
-    columns, rows = _as_dicts(registry)
+    columns, rows = as_dicts(registry)
     rows = [r for r in rows if r["npi"] not in gone]
     donors = [r for r in rows if r["npi"] not in stale]
     if donors:
@@ -144,7 +144,7 @@ def _degrade_test_records(
     frame: pd.DataFrame, config: StressConfig, rng: random.Random
 ) -> pd.DataFrame:
     """Add name typos and blank the phone and street on some test records."""
-    columns, rows = _as_dicts(frame)
+    columns, rows = as_dicts(frame)
     for row in rows:
         if rng.random() < config.typo_rate:
             row["last_name"] = _typo(row["last_name"], rng)
@@ -152,7 +152,7 @@ def _degrade_test_records(
             row["first_name"] = _typo(row["first_name"], rng)
         if rng.random() < config.blank_contact_rate:
             row["phone"] = row["address"] = row["suite"] = ""
-    return _frame(columns, rows)
+    return rows_to_frame(columns, rows)
 
 
 def stress_data(
@@ -195,7 +195,7 @@ def stress_data(
     orphaned = _pick(providers, config.pool_orphaned, rng)
 
     reg_cols, reg_rows = _degrade_registry(registry, gone, stale, rng)
-    pool_cols, pool_rows = _as_dicts(pool)
+    pool_cols, pool_rows = as_dicts(pool)
     for row in pool_rows:
         if row["npi"] in orphaned:
             row["npi"] = ""
@@ -206,8 +206,8 @@ def stress_data(
     reachable = {r["npi"] for r in reg_rows} | {r["npi"] for r in pool_rows if r["npi"]}
     recoverable = sum(truth[i] in reachable for i in ids) / len(ids) if ids else 0.0
     return StressedData(
-        registry=_frame(reg_cols, reg_rows),
-        pool=_frame(pool_cols, pool_rows),
+        registry=rows_to_frame(reg_cols, reg_rows),
+        pool=rows_to_frame(pool_cols, pool_rows),
         tests=stressed,
         recoverable=recoverable,
     )
