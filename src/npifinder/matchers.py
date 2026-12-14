@@ -1,0 +1,355 @@
+"""
+Matching approaches: find the best NPI for each record, and say how sure we are.
+
+Every matcher has the same contract. ``predict`` takes a table of records and returns
+one row per record with the columns in ``PREDICTION_COLUMNS``:
+
+* ``predicted_npi``: the best candidate, or empty if none was found.
+* ``score``: how alike the record and the best candidate are (0 to 1).
+* ``margin``: how far ahead of the best candidate with a *different* NPI it is.
+* ``method``: the matcher's name.
+
+Matchers never decide. They always propose their best guess; ``evaluate.decide`` later
+applies a score threshold and a minimum margin, and abstains when either is not met.
+A small margin means two different providers look almost equally likely, which is the
+signal that a wrong merge is possible.
+
+Approaches here: ``registry_matcher`` (compare against a clean registry),
+``pool_matcher`` (copy from other records that already have a valid NPI) and
+``EnsembleMatcher`` (combine several).
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any, Literal, Protocol
+
+import pandas as pd
+
+from .normalize import Row, prepare
+from .npi import is_valid_npi
+from .scoring import BatchScorer, rule_scorer
+
+# Columns of every matcher's output, in order.
+PREDICTION_COLUMNS = ["record_id", "predicted_npi", "score", "margin", "method"]
+
+
+def _require_unique_ids(records: pd.DataFrame) -> None:
+    """Raise ``ValueError`` if ``record_id`` repeats, since results are keyed on it."""
+    if "record_id" in records and records["record_id"].duplicated().any():
+        raise ValueError("record_id values must be unique")
+
+
+class Matcher(Protocol):
+    """
+    Anything that can propose an NPI for each record.
+
+    The ensemble and the pipeline depend only on this shape, so a new approach needs
+    just a ``name`` and a ``predict`` that returns ``PREDICTION_COLUMNS``.
+    """
+
+    name: str
+
+    def predict(self, records: pd.DataFrame) -> pd.DataFrame:
+        """Return one prediction row per input record, as ``PREDICTION_COLUMNS``."""
+        ...
+
+
+def _blocking_keys(row: Row) -> list[tuple[str, ...]]:
+    """
+    Cheap keys so that only plausible candidates are scored.
+
+    Comparing a record with every reference row would be far too slow. Two rows are
+    only compared if they share at least one key: same state and first three letters
+    of the surname; same state and both initials; same phone; or same ZIP and house
+    number. A provider whose records share none of these will not be found.
+    """
+    keys: list[tuple[str, ...]] = []
+    if row["state"] and len(row["last"]) >= 3:
+        keys.append(("last3", row["state"], row["last"][:3]))
+    if row["state"] and row["last"] and row["first_raw"]:
+        keys.append(("initials", row["state"], row["last"][0], row["first_raw"][0]))
+    if row["phone"]:
+        keys.append(("phone", row["phone"]))
+    if row["zip"] and row["number"]:
+        keys.append(("address", row["zip"], row["number"]))
+    return keys
+
+
+def same_state(a: Row, b: Row) -> bool:
+    """False only when both records name a state and the states differ."""
+    return not (a["state"] and b["state"] and a["state"] != b["state"])
+
+
+class BlockIndex:
+    """Index reference rows by blocking key, to find plausible candidates quickly."""
+
+    def __init__(self, rows: list[Row]) -> None:
+        """Index ``rows`` (normalised); positions refer to this list."""
+        self._index: dict[tuple[str, ...], list[int]] = defaultdict(list)
+        for i, row in enumerate(rows):
+            for key in _blocking_keys(row):
+                self._index[key].append(i)
+
+    def candidates(self, record: Row) -> list[int]:
+        """Positions of reference rows that share a blocking key with ``record``."""
+        found = {i for key in _blocking_keys(record) for i in self._index.get(key, ())}
+        return sorted(found)
+
+
+class ReferenceMatcher:
+    """
+    Score a record against reference rows that carry an NPI and return the best NPI.
+
+    This is the engine behind both ``registry_matcher`` and ``pool_matcher``; they
+    differ only in what the reference rows are. For each record it finds candidates
+    through the blocking index, drops those in a different state, scores the rest, and
+    keeps the best score for each distinct NPI. The top NPI is the prediction.
+
+    ``margin`` is the score gap to the best candidate with a *different* NPI, or the
+    whole score if there is no other. Ties are broken by NPI so that the same input
+    always gives the same output, whatever order the reference rows arrive in.
+
+    The scorer is pluggable: the default is the hand-weighted rule scorer, and
+    ``npifinder.learned`` provides trained ones.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        reference: pd.DataFrame,
+        address_col: str = "address",
+        weights: dict[str, float] | None = None,
+        scorer: BatchScorer | None = None,
+    ) -> None:
+        """
+        Prepare the reference rows and their blocking index.
+
+        Args:
+            name: Reported as ``method`` in the predictions.
+            reference: Rows to match against. Rows without an NPI are ignored.
+            address_col: Name of the street-address column in ``reference``.
+            weights: Field weights for the default scorer; ignored if ``scorer`` is
+                given.
+            scorer: Scores one record against many candidates; defaults to the
+                hand-weighted rule scorer.
+        """
+        self.name = name
+        self._rows = [r for r in prepare(reference, address_col) if r["npi"]]
+        self._blocks = BlockIndex(self._rows)
+        self._scorer = scorer or rule_scorer(weights)
+
+    def _best_two(self, record: Row) -> tuple[tuple[str, float] | None, float]:
+        """Return the best ``(npi, score)`` and the best score of any other NPI."""
+        candidates = [
+            self._rows[i]
+            for i in self._blocks.candidates(record)
+            if same_state(record, self._rows[i])
+        ]
+        best_by_npi: dict[str, float] = {}
+        for row, score in zip(
+            candidates,
+            self._scorer(record, candidates) if candidates else [],
+            strict=True,
+        ):
+            if score > best_by_npi.get(row["npi"], -1.0):
+                best_by_npi[row["npi"]] = score
+        ranked = sorted(best_by_npi.items(), key=lambda kv: (-kv[1], kv[0]))
+        if not ranked:
+            return None, 0.0
+        runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
+        return ranked[0], runner_up
+
+    def predict(self, records: pd.DataFrame) -> pd.DataFrame:
+        """
+        Propose an NPI for every record.
+
+        Args:
+            records: Records to match; ``record_id`` values must be unique.
+
+        Returns:
+            One row per record with ``PREDICTION_COLUMNS``. A record with no candidate
+            gets an empty ``predicted_npi``, score 0 and margin 0.
+        """
+        _require_unique_ids(records)
+        out: list[tuple[str, str, float, float, str]] = []
+        for record in prepare(records):
+            best, runner_up = self._best_two(record)
+            npi, score = best if best else ("", 0.0)
+            out.append(
+                (
+                    record["record_id"],
+                    npi,
+                    score,
+                    score - runner_up if best else 0.0,
+                    self.name,
+                )
+            )
+        return pd.DataFrame(out, columns=PREDICTION_COLUMNS)
+
+
+def registry_reference(registry: pd.DataFrame) -> pd.DataFrame:
+    """
+    Give registry columns the same names as source records.
+
+    NPPES-style registries call the street ``practice_address``; source records call
+    it ``address``. Renaming lets both go through the same normalisation.
+    """
+    renames = {"practice_address": "address", "practice_suite": "suite"}
+    # Built column by column rather than with DataFrame.rename or .copy: the type
+    # stubs for those methods differ between pandas-stubs versions, so type checkers
+    # cannot always tell what they return. The result is the same frame, relabelled.
+    return pd.DataFrame(
+        {renames.get(str(c), str(c)): registry[c] for c in registry.columns}
+    )
+
+
+def registry_matcher(
+    registry: pd.DataFrame, scorer: BatchScorer | None = None, name: str = "registry"
+) -> ReferenceMatcher:
+    """
+    Match against a registry such as NPPES (one row per NPI).
+
+    Works for records with no NPI at all, because the registry is the source of truth.
+    Its weakness is that a provider who has moved, or who is missing from the registry,
+    is hard to find.
+
+    Args:
+        registry: One row per NPI, with ``npi`` and the usual name and address columns.
+        scorer: Optional replacement for the rule scorer (for example a learned one).
+        name: Reported as ``method``.
+    """
+    return ReferenceMatcher(name, registry_reference(registry), scorer=scorer)
+
+
+def pool_matcher(
+    pool: pd.DataFrame, scorer: BatchScorer | None = None, name: str = "pool"
+) -> ReferenceMatcher:
+    """
+    Propagate NPIs from other source records that carry a valid one.
+
+    The reference is the pool of source records whose NPI passes ``is_valid_npi``. It
+    can find a provider the registry misses, but it inherits every wrong NPI in the
+    pool, and a messy record has fewer clean neighbours to copy from.
+
+    Args:
+        pool: Source records, some with a valid NPI. Others are ignored as references.
+        scorer: Optional replacement for the rule scorer (for example a learned one).
+        name: Reported as ``method``.
+    """
+    has_valid_npi = pool["npi"].map(is_valid_npi).to_numpy(dtype=bool)
+    # Column by column, for the same stub-version reason as in registry_reference.
+    valid = pd.DataFrame(
+        {str(c): pool[c].to_numpy()[has_valid_npi] for c in pool.columns}
+    )
+    return ReferenceMatcher(name, valid, scorer=scorer)
+
+
+def _prediction_lookup(pred: pd.DataFrame) -> dict[str, tuple[str, float, float]]:
+    """Map ``record_id`` to ``(predicted_npi, score, margin)`` as plain Python types."""
+    ids: list[Any] = pred["record_id"].tolist()
+    npis: list[Any] = pred["predicted_npi"].tolist()
+    scores: list[Any] = pred["score"].tolist()
+    margins: list[Any] = pred["margin"].tolist()
+    return {
+        str(i): (str(n), float(s), float(m))
+        for i, n, s, m in zip(ids, npis, scores, margins, strict=True)
+    }
+
+
+class EnsembleMatcher:
+    """
+    Combine matchers: NPIs proposed by several approaches get an agreement bonus.
+
+    Each matcher proposes its best NPI. An NPI proposed by more than one matcher gets
+    its best score plus ``agreement_bonus`` for each extra matcher (capped at 1). The
+    highest total wins.
+
+    The margin is the smaller of two gaps: the winner's lead over the next NPI in the
+    combined ranking, and a limit taken from the matchers that back the winner. The
+    limit exists because a tie seen inside one matcher (two providers scoring
+    identically) would otherwise be hidden when a second matcher agrees on one of them.
+    ``margin_rule`` chooses how that limit is taken (see ``__init__``).
+    """
+
+    def __init__(
+        self,
+        matchers: list[Matcher],
+        agreement_bonus: float = 0.05,
+        margin_rule: Literal["min", "max"] = "min",
+        name: str = "ensemble",
+    ) -> None:
+        """
+        Combine ``matchers``; the first one's record ids define the output rows.
+
+        Args:
+            matchers: The approaches to combine, each returning ``PREDICTION_COLUMNS``.
+            agreement_bonus: Added to the score for each extra matcher that proposes
+                the same NPI.
+            margin_rule: Which backing matcher's own margin limits the result.
+                ``"min"`` (default): any backing matcher that saw a close rival blocks
+                the answer. ``"max"``: one confident backing matcher is enough, which
+                answers more records but makes more wrong merges where one matcher has
+                not seen the rival.
+            name: Reported as ``method``.
+
+        Raises:
+            ValueError: If ``margin_rule`` is not ``"min"`` or ``"max"``.
+        """
+        if margin_rule not in ("min", "max"):
+            raise ValueError("margin_rule must be 'min' or 'max'")
+        self.matchers = matchers
+        self.agreement_bonus = agreement_bonus
+        self.margin_rule = margin_rule
+        self.name = name
+
+    def predict(self, records: pd.DataFrame) -> pd.DataFrame:
+        """
+        Run every matcher and combine their proposals per record.
+
+        Args:
+            records: Records to match; ``record_id`` values must be unique.
+
+        Returns:
+            One row per record with ``PREDICTION_COLUMNS``; empty ``predicted_npi``
+            when no matcher proposed anything.
+        """
+        _require_unique_ids(records)
+        frames = [_prediction_lookup(m.predict(records)) for m in self.matchers]
+        out: list[tuple[str, str, float, float, str]] = []
+        for record_id in frames[0]:
+            support: dict[str, list[float]] = defaultdict(list)
+            margins: dict[str, list[float]] = defaultdict(list)
+            for frame in frames:
+                npi, score, margin = frame[record_id]
+                if npi:
+                    support[npi].append(score)
+                    margins[npi].append(margin)
+            if not support:
+                out.append((record_id, "", 0.0, 0.0, self.name))
+                continue
+            totals = {  # capped at 1 so a score always reads as a similarity
+                npi: min(1.0, max(scores) + self.agreement_bonus * (len(scores) - 1))
+                for npi, scores in support.items()
+            }
+            ranked = sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))
+            runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
+            top_npi, top_score = ranked[0]
+            # A matcher that saw a near-tie at the top has already said it is unsure.
+            # Agreement from a second matcher must not hide that, and a matcher that
+            # has simply never seen the rival (for example the other relative) is not
+            # evidence that the rival is absent. So the margin is also capped by the
+            # smallest margin among the matchers that back the winner.
+            backing_margin = (min if self.margin_rule == "min" else max)(
+                margins[top_npi]
+            )
+            out.append(
+                (
+                    record_id,
+                    top_npi,
+                    top_score,
+                    min(top_score - runner_up, backing_margin),
+                    self.name,
+                )
+            )
+        return pd.DataFrame(out, columns=PREDICTION_COLUMNS)
