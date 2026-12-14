@@ -24,7 +24,7 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from .llm import LLMClient
-from .matchers import PREDICTION_COLUMNS
+from .matchers import PREDICTION_COLUMNS, Candidates
 from .normalize import Row, prepare
 
 
@@ -70,13 +70,49 @@ class EmbeddingMatcher:
         """
         self.name = name
         self._client = client
-        self._npis = [r["npi"] for r in reference if r["npi"]]
         rows = [r for r in reference if r["npi"]]
+        self._rows = rows
+        self._npis = [r["npi"] for r in rows]
         self._matrix = (
             _unit(client.embed([row_text(r) for r in rows]))
             if rows
             else np.zeros((0, 0))
         )
+
+    def top_candidates(self, records: pd.DataFrame, k: int = 3) -> Candidates:
+        """
+        The ``k`` most similar distinct NPIs per record, with their reference rows.
+
+        The score is the cosine similarity of the best row of each NPI. It is not
+        comparable with the rule scores, so do not merge these lists by score with
+        ``top_across``; compare them by rank, or take the union (see ``recall``).
+
+        Args:
+            records: Records to look up; ``record_id`` values must be unique.
+            k: How many distinct NPIs to keep per record.
+        """
+        if records["record_id"].duplicated().any():
+            raise ValueError("record_id values must be unique")
+        rows = prepare(records)
+        if not rows or not self._npis:
+            return {r["record_id"]: [] for r in rows}
+        similarity = (
+            _unit(self._client.embed([row_text(r) for r in rows])) @ self._matrix.T
+        )
+        out: Candidates = {}
+        for row, sims in zip(rows, similarity, strict=True):
+            found: list[tuple[str, float, Row]] = []
+            seen: set[str] = set()
+            for index in np.argsort(-sims, kind="stable"):
+                npi = self._npis[int(index)]
+                if npi in seen:
+                    continue
+                seen.add(npi)
+                found.append((npi, float(sims[index]), self._rows[int(index)]))
+                if len(found) == k:
+                    break
+            out[row["record_id"]] = found
+        return out
 
     def predict(self, records: pd.DataFrame) -> pd.DataFrame:
         """

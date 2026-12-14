@@ -37,9 +37,10 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | `prompts.py` | The built-in instructions for the chat model (editable copy in `prompts/adjudicator_system.txt`) |
 | `llm.py` | The model interface (`LLMClient`), the Azure client, and the request budget |
 | `adjudicate.py` | `LLMAdjudicator`: sends borderline predictions to the chat deployment |
-| `embedding.py` | `EmbeddingMatcher`: nearest neighbour by embedding similarity |
+| `embedding.py` | `EmbeddingMatcher`: nearest neighbour by embedding similarity, also usable as a candidate source |
 | `learned.py` | Classifier-based scorer (`LearnedScorer`) and the two ways of building training pairs |
 | `evaluate.py` | `decide` (threshold and margin), `metrics`, `threshold_sweep`, `confidence_intervals`, and the tuning split (`split_records`, `choose_operating_point`) |
+| `recall.py` | Retrieval recall: how often the true NPI is among the top candidates, against the reachable ceiling |
 | `stress.py` | Degrades the registry, pool and test records (seeded) to test against messier data |
 | `pipeline.py` | `build_matcher` (approach name to matcher) and data loading |
 | `cli.py` | The `npifinder` command |
@@ -79,6 +80,7 @@ npifinder --approaches ensemble --slice case_type --sweep   # also: --slice qual
 npifinder --approaches ml-distant ml-labelled --model gbm
 npifinder --stress realistic --intervals       # messier data, with 95% intervals (levels: none, mild, realistic, harsh)
 npifinder --stress realistic --tune            # pick threshold and margin on half the records, report on the rest
+npifinder --recall --stress realistic          # how often the true NPI is among the top candidates (offline)
 npifinder --approaches ensemble-plus ensemble-guarded --stress realistic --threshold 0.95   # rules against the learned accept-or-abstain
 npifinder --threshold 0.9 --output-dir outputs   # also writes one predictions CSV per approach and test
 ```
@@ -132,6 +134,7 @@ Two approaches call Azure OpenAI deployments. They are opt-in, and the rest of t
    ```bash
    npifinder --approaches ensemble-plus ensemble-llm --stress realistic --intervals
    npifinder --approaches embedding --sweep
+   npifinder --recall embedding --stress realistic   # candidate recall of embedding retrieval (embeddings deployment only)
    ```
 
 ### The prompt and the other settings

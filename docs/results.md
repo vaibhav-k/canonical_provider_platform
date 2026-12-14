@@ -285,7 +285,29 @@ The earlier draft prompt had the same strict rules (default to none, look-alike 
 
 On clean data it is below the rule ensembles (ensemble-plus: 97.3% and 93.3% with no wrong merges at 0.85), and its wrong merges fall only as coverage collapses. The embedding is useful for retrieval, finding candidates the blocking keys miss, not as a replacement scorer. It has not been run under `--stress`, which is where retrieval should matter.
 
-**What to do with this:** the gain from `ensemble-llm` is small and consistent, and the shipped prompt does not add wrong merges. Next, test `embedding` as an extra candidate source for the records where the true provider is not among the candidates, and try a threshold between 0.55 and 0.80 to see what the model's `medium` answers are worth.
+**What to do with this:** the gain from `ensemble-llm` is small and consistent, and the shipped prompt does not add wrong merges. [Retrieval recall](#retrieval-recall) shows the candidates are not the limit on this data, so the next questions are why records with the true NPI in the top 3 are still rejected, and what the model's `medium` answers are worth at thresholds between 0.55 and 0.80.
+
+## Retrieval recall
+
+Every approach chooses from a short list of candidates, so the list sets a ceiling. `npifinder --recall` (offline) reports, for each test file, how often the true NPI is in the top 1, 3, 5 and 10 candidates of the registry and pool matchers together, against the share of records whose true NPI exists anywhere in the registry or pool (the ceiling that `--stress` also prints). Mean over seeds 0 to 2 (seed 0 only for `none`), as a percentage of all records in the file:
+
+| Stress | Test | top 1 | top 3 | top 10 | ceiling |
+| --- | --- | --- | --- | --- | --- |
+| none | hidden_npi | 98.0 | 100.0 | 100.0 | 100.0 |
+| none | no_npi | 96.7 | 100.0 | 100.0 | 100.0 |
+| mild | hidden_npi | 97.6 | 99.5 | 99.5 | 99.8 |
+| mild | no_npi | 95.3 | 98.5 | 98.5 | 98.9 |
+| realistic | hidden_npi | 93.8 | 95.6 | 95.6 | 95.8 |
+| realistic | no_npi | 88.4 | 92.2 | 92.2 | 92.6 |
+| harsh | hidden_npi | 82.8 | 84.9 | 84.9 | 85.2 |
+| harsh | no_npi | 76.1 | 79.4 | 79.5 | 80.7 |
+
+What this says about where the loss is:
+
+- **Retrieval is not the bottleneck on this data.** The top 3 reaches the ceiling to within 0.4 points everywhere except harsh no-NPI (1.1 points, about 3 records). A second retrieval source could recover at most those few records.
+- **The gap is between the top 1 and the top 3.** On realistic stress the true NPI is in the top 3 for 95.6% of hidden-NPI and 92.2% of no-NPI records, but first for only 93.8% and 88.4%. The 2 to 4 points between them are the records where ranking or judgement decides, which is what `ensemble-llm` works on.
+- **Most of the remaining headroom on no-NPI is acceptance, not retrieval.** At threshold 0.85 `ensemble-llm` answers 86.2% of no-NPI records correctly, against 92.2% with the true NPI in the top 3 and 92.6% reachable. The next measurement is why those records are rejected or wrong (see `--slice case_type`).
+- **These figures are for the synthetic noise.** The stress levels typo and drop fields in simple ways. Real data may defeat blocking more often, which is when embedding retrieval would earn its cost. `npifinder --recall embedding --stress realistic` measures that on your deployment (embeddings deployment only, about 36 requests): it adds the embedding source and the two sources merged by alternating ranks, for the same number of candidates as one source. It has not been run on a live deployment yet.
 
 ## Confidence intervals
 
@@ -305,7 +327,7 @@ Zero wrong merges in 400 records gives a 95% interval of 0% to 1.0% for the wron
 
 1. Run the same comparison on a real sample once Perspecta provides one. Until then, use `--stress realistic` as the working estimate and report the intervals.
 2. Improve the "the true provider is not in the references" check. `ensemble-guarded` is a first version; it needs training data whose degradation is measured from real NPPES and Perspecta data, not guessed.
-3. Run `embedding` under `--stress` and add its rows to the tables here, using the same seeds and `--intervals`. Also measure how often the true provider is never among the candidates (with and without typos): that sets how much a better retrieval step can add. Try a probabilistic record-linkage package (for example Splink) as another approach.
+3. Run `embedding` under `--stress` and add its rows to the tables here, using the same seeds and `--intervals`. Run `npifinder --recall embedding --stress realistic` on a live deployment to see whether embedding retrieval finds candidates that blocking misses (offline blocking recall is in [Retrieval recall](#retrieval-recall)). Try a probabilistic record-linkage package (for example Splink) as another approach.
 4. Train the learned matchers on the real verified records, and score them on a holdout that is not used for training or for choosing the threshold.
 5. Report results by case type and source quality, not only overall, since that is where the weak spots show.
 

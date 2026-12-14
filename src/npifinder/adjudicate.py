@@ -35,7 +35,13 @@ from typing import Any
 import pandas as pd
 
 from .llm import BudgetExceededError, LLMClient, LLMError
-from .matchers import PREDICTION_COLUMNS, Matcher, ReferenceMatcher, prediction_lookup
+from .matchers import (
+    PREDICTION_COLUMNS,
+    Matcher,
+    ReferenceMatcher,
+    prediction_lookup,
+    top_across,
+)
 from .normalize import Row, prepare
 from .settings import AdjudicatorSettings
 
@@ -183,23 +189,11 @@ class LLMAdjudicator:
 
     def _candidates(self, records: pd.DataFrame) -> dict[str, list[tuple[str, Row]]]:
         """Best distinct NPIs per record across registry and pool, best first."""
-        merged: dict[str, dict[str, tuple[float, Row]]] = {}
-        for source in (self._registry, self._pool):
-            for record_id, ranked in source.top_candidates(
-                records, self.settings.candidates
-            ).items():
-                best = merged.setdefault(record_id, {})
-                for npi, score, row in ranked:
-                    if score > best.get(npi, (-1.0, row))[0]:
-                        best[npi] = (score, row)
+        found = top_across(
+            [self._registry, self._pool], records, self.settings.candidates
+        )
         return {
-            record_id: [
-                (npi, row)
-                for npi, (_, row) in sorted(
-                    best.items(), key=lambda kv: (-kv[1][0], kv[0])
-                )[: self.settings.candidates]
-            ]
-            for record_id, best in merged.items()
+            rid: [(npi, row) for npi, _, row in ranked] for rid, ranked in found.items()
         }
 
     def _ask(self, record: Row, options: list[tuple[str, Row]]) -> tuple[str, float]:

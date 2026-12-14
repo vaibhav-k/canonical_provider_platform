@@ -18,13 +18,23 @@ from .evaluate import (
 )
 from .learned import MODELS
 from .llm import AzureClient, BudgetedClient, check_deployments
+from .matchers import pool_matcher, registry_matcher, top_across
 from .pipeline import (
     APPROACHES,
     AZURE_APPROACHES,
+    build_embedding,
     build_matcher,
     load_data_dir,
     read_csv,
 )
+from .recall import (
+    KS,
+    interleave,
+    ranked_npis,
+    reachable_npis,
+    recall_table,
+)
+from .scoring import rule_scorer
 from .settings import AzureSettings, SettingsError, load_settings
 from .stress import PRESETS, stress_data
 
@@ -94,12 +104,15 @@ def _azure_settings(args: argparse.Namespace) -> AzureSettings | None:
 
     ``--check-azure`` needs both deployments; otherwise only the ones the chosen Azure
     approaches use (``ensemble-llm`` the chat deployment, ``embedding`` the embeddings
-    deployment).
+    deployment). ``--recall embedding`` needs the embeddings deployment only, and
+    plain ``--recall`` makes no Azure request.
     """
     chosen = [a for a in args.approaches if a in AZURE_APPROACHES]
     if args.check_azure:
         return _load_settings(args, ("chat", "embedding"))
-    if not chosen:
+    if args.recall == "embedding":
+        return _load_settings(args, ("embedding",))
+    if not chosen or args.recall:
         return None
     need = {"chat" if a == "ensemble-llm" else "embedding" for a in chosen}
     return _load_settings(args, tuple(sorted(need)))
@@ -184,7 +197,87 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print the instructions and settings ensemble-llm would use, and exit",
     )
+    parser.add_argument(
+        "--recall",
+        nargs="?",
+        const="blocking",
+        choices=["blocking", "embedding"],
+        help=(
+            "report how often the true NPI is among the top candidates, then exit; "
+            "'embedding' also tries embedding retrieval (needs the Azure embeddings "
+            "deployment)"
+        ),
+    )
     return parser
+
+
+def _recall(
+    registry: pd.DataFrame,
+    pool: pd.DataFrame,
+    answer_key: pd.DataFrame,
+    tests: dict[str, pd.DataFrame],
+    client: BudgetedClient | None,
+) -> None:
+    """
+    Print retrieval recall for each test file (see ``npifinder.recall``).
+
+    The registry and pool matchers give the blocking candidates. With
+    ``--recall embedding`` the embedding matcher is added, along with the two merged by
+    alternating ranks, which holds the same number of candidates as one source.
+    """
+    scorer = rule_scorer(plus=True)
+    blocking = [registry_matcher(registry, scorer), pool_matcher(pool, scorer)]
+    embedder = build_embedding(pool, registry, client) if client else None
+    reachable = reachable_npis(registry, pool)
+    key: dict[str, str] = {}
+    for rid, npi in zip(
+        answer_key["record_id"].tolist(),
+        answer_key["true_npi"].tolist(),
+        strict=True,
+    ):
+        key[str(rid)] = str(npi)
+    for name, records in tests.items():
+        found = ranked_npis(top_across(blocking, records, max(KS)))
+        sources = {"blocking (registry + pool)": found}
+        if embedder:
+            similar = ranked_npis(embedder.top_candidates(records, max(KS)))
+            sources["embedding"] = similar
+            sources["blocking and embedding, alternating"] = interleave(found, similar)
+        truth = {str(r): key[str(r)] for r in records["record_id"].tolist()}
+        print(f"\n== candidate recall on {name} ({len(truth)} records)")
+        print(_fmt(recall_table(sources, truth, reachable)))
+    if client:
+        print(f"\nmodel requests used: {client.calls} of {client.max_calls}")
+
+
+def _apply_stress(
+    args: argparse.Namespace,
+    data: dict[str, pd.DataFrame],
+    tests: dict[str, pd.DataFrame],
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, pd.DataFrame]]:
+    """
+    Return the registry, pool and test frames, degraded if ``--stress`` asks for it.
+
+    With a stress level it also prints the share of test records whose true NPI is still
+    in the registry or the pool, the ceiling for the correct rate.
+    """
+    registry, pool = data["npi_registry"], data["source_records"]
+    if args.stress == "none":
+        return registry, pool, tests
+    stressed = stress_data(
+        PRESETS[args.stress],
+        registry=registry,
+        pool=pool,
+        tests=tests,
+        answer_key=data["answer_key"],
+        seed=args.seed,
+    )
+    print(
+        f"stress '{args.stress}' (seed {args.seed}): "
+        f"{stressed.recoverable:.1%} of test records still have their true NPI "
+        "in the registry or the pool; that is the ceiling for correct rate."
+    )
+    return stressed.registry, stressed.pool, stressed.tests
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -216,22 +309,10 @@ def main(argv: list[str] | None = None) -> None:
         name: read_csv(args.data_dir / filename)
         for name, filename in TEST_FILES.items()
     }
-    registry, pool = data["npi_registry"], data["source_records"]
-    if args.stress != "none":
-        stressed = stress_data(
-            PRESETS[args.stress],
-            registry=registry,
-            pool=pool,
-            tests=tests,
-            answer_key=data["answer_key"],
-            seed=args.seed,
-        )
-        registry, pool, tests = stressed.registry, stressed.pool, stressed.tests
-        print(
-            f"stress '{args.stress}' (seed {args.seed}): "
-            f"{stressed.recoverable:.1%} of test records still have their true NPI "
-            "in the registry or the pool; that is the ceiling for correct rate."
-        )
+    registry, pool, tests = _apply_stress(args, data, tests)
+    if args.recall:
+        _recall(registry, pool, data["answer_key"], tests, client)
+        return
     # The guarded approach trains on pool records; keep the test providers out of it.
     held_out = frozenset(str(n) for n in data["answer_key"]["true_npi"].tolist())
     for approach in args.approaches:

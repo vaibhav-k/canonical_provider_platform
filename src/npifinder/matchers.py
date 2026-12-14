@@ -22,6 +22,7 @@ Approaches here: ``registry_matcher`` (compare against a clean registry),
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from typing import Any, Literal, Protocol
 
 import pandas as pd
@@ -97,6 +98,10 @@ class BlockIndex:
         return sorted(found)
 
 
+# What ``top_candidates`` returns: ``record_id`` to ``(npi, score, reference row)``.
+Candidates = dict[str, list[tuple[str, float, Row]]]
+
+
 class ReferenceMatcher:
     """
     Score a record against reference rows that carry an NPI and return the best NPI.
@@ -170,9 +175,7 @@ class ReferenceMatcher:
         runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
         return (ranked[0][0], ranked[0][1]), runner_up
 
-    def top_candidates(
-        self, records: pd.DataFrame, k: int = 3
-    ) -> dict[str, list[tuple[str, float, Row]]]:
+    def top_candidates(self, records: pd.DataFrame, k: int = 3) -> Candidates:
         """
         The ``k`` best distinct NPIs for each record, with their reference rows.
 
@@ -217,6 +220,43 @@ class ReferenceMatcher:
                 )
             )
         return pd.DataFrame(out, columns=PREDICTION_COLUMNS)
+
+
+class CandidateSource(Protocol):
+    """Anything that can list the best candidate NPIs for each record."""
+
+    def top_candidates(self, records: pd.DataFrame, k: int = 3) -> Candidates:
+        """The ``k`` best distinct NPIs per record, best first."""
+        ...
+
+
+def top_across(
+    sources: Sequence[CandidateSource], records: pd.DataFrame, k: int
+) -> Candidates:
+    """
+    The ``k`` best distinct NPIs per record across several sources, best first.
+
+    Each source lists its own best ``k``. An NPI that appears in more than one keeps its
+    highest score, and ties are broken by NPI so the order never depends on source
+    order. Scores must be comparable across sources, which holds for the rule-based
+    registry and pool matchers but not for embedding similarities.
+    """
+    merged: dict[str, dict[str, tuple[float, Row]]] = {}
+    for source in sources:
+        for record_id, ranked in source.top_candidates(records, k).items():
+            best = merged.setdefault(record_id, {})
+            for npi, score, row in ranked:
+                if score > best.get(npi, (-1.0, row))[0]:
+                    best[npi] = (score, row)
+    return {
+        record_id: [
+            (npi, score, row)
+            for npi, (score, row) in sorted(
+                best.items(), key=lambda kv: (-kv[1][0], kv[0])
+            )[:k]
+        ]
+        for record_id, best in merged.items()
+    }
 
 
 def registry_reference(registry: pd.DataFrame) -> pd.DataFrame:

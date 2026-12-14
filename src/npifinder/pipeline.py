@@ -58,6 +58,21 @@ def read_csv(path: Path) -> pd.DataFrame:
     return pd.read_csv(path, dtype=str, keep_default_na=False)
 
 
+def build_embedding(
+    pool: pd.DataFrame, registry: pd.DataFrame, client: LLMClient
+) -> EmbeddingMatcher:
+    """
+    Embed every registry row and every pool row with a valid NPI, once.
+
+    This is the reference the ``embedding`` approach and ``--recall-embedding`` search.
+    It costs one request per batch of reference rows.
+    """
+    reference = [r for r in prepare(registry_reference(registry)) if r["npi"]] + [
+        r for r in prepare(pool) if is_valid_npi(r["npi"])
+    ]
+    return EmbeddingMatcher(reference, client)
+
+
 def _build_azure(
     approach: str,
     pool: pd.DataFrame,
@@ -71,10 +86,7 @@ def _build_azure(
     if client is None:
         raise ValueError(f"{approach} needs a model client (Azure OpenAI settings)")
     if approach == "embedding":
-        reference = [r for r in prepare(registry_reference(registry)) if r["npi"]] + [
-            r for r in prepare(pool) if is_valid_npi(r["npi"])
-        ]
-        return EmbeddingMatcher(reference, client)
+        return build_embedding(pool, registry, client)
     scorer = rule_scorer(plus=True)
     reg, pol = registry_matcher(registry, scorer), pool_matcher(pool, scorer)
     base = EnsembleMatcher([reg, pol], name="ensemble-plus")
