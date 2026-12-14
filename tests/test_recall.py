@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from factories import VALID_NPI, record, registry, training_pool
+from factories import LOPEZ_NPI, VALID_NPI, record, registry, training_pool
 from test_azure import StubClient
 
 from npifinder import cli
@@ -26,10 +26,10 @@ from npifinder.recall import (
 
 def test_reachable_counts_registry_and_pool_npis() -> None:
     """A pool NPI that is blank or missing does not make anything reachable."""
-    pool = pd.DataFrame({"npi": ["1000000012", "", float("nan")]})
+    pool = pd.DataFrame({"npi": [LOPEZ_NPI, "", float("nan")]})
     found = reachable_npis(registry(), pool)
     assert VALID_NPI in found
-    assert "1000000012" in found
+    assert LOPEZ_NPI in found
     assert "" not in found
     assert "nan" not in found
 

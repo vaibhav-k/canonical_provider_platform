@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-from factories import VALID_NPI, registry, training_pool
+from factories import JR_NPI, VALID_NPI, registry, training_pool
 
 from npifinder import abstain, matchers
 from npifinder.abstain import FEATURES, GuardedMatcher, training_data
@@ -95,7 +95,7 @@ def test_pipeline_builds_the_guarded_approach(
         "ensemble-guarded",
         training_pool(),
         registry(),
-        exclude_npis=frozenset({"1000000004"}),
+        exclude_npis=frozenset({JR_NPI}),
     )
     assert matcher.name == "ensemble-guarded"
 

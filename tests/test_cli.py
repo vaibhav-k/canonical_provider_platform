@@ -12,16 +12,10 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from factories import VALID_NPI, StubClient, write_data_dir
+from factories import VALID_NPI, StubClient, azure_env_file_text, write_data_dir
 
 from npifinder import cli
 from npifinder.settings import AzureSettings
-
-DEPLOYMENTS = (
-    "AZURE_OPENAI_ENDPOINT=https://res.openai.azure.com\n"
-    "AZURE_OPENAI_CHAT_DEPLOYMENT=chat-dep\n"
-    "AZURE_OPENAI_EMBEDDING_DEPLOYMENT=embed-dep\n"
-)
 
 
 @pytest.fixture
@@ -37,7 +31,7 @@ def data_dir(tmp_path: Path) -> Path:
 def env_file(tmp_path: Path) -> Path:
     """A ``.env`` that names the deployments."""
     path = tmp_path / "azure.env"
-    path.write_text(DEPLOYMENTS, encoding="utf-8")
+    path.write_text(azure_env_file_text(), encoding="utf-8")
     return path
 
 

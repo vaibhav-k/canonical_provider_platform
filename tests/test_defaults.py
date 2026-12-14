@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import inspect
 import re
-from pathlib import Path
+
+from factories import REPO_ROOT
 
 import npifinder
 from npifinder import defaults
@@ -15,8 +16,6 @@ from npifinder.matchers import ReferenceMatcher
 from npifinder.pipeline import build_matcher
 from npifinder.settings import AdjudicatorSettings, AzureSettings
 
-ROOT = Path(__file__).resolve().parents[1]
-
 
 def _project_table() -> str:
     """The ``[project]`` section of ``pyproject.toml``, up to the next table.
@@ -24,7 +23,7 @@ def _project_table() -> str:
     Read as text because ``tomllib`` only exists from Python 3.11 and the package
     supports 3.10; the two facts needed here have a fixed, simple shape.
     """
-    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     match = re.search(r"^\[project\]\n(.*?)(?=^\[)", text, re.DOTALL | re.MULTILINE)
     assert match, "pyproject.toml has no [project] table"
     return match.group(1)
@@ -50,7 +49,7 @@ def test_requirements_txt_matches_pyproject_dependencies() -> None:
     assert block, "pyproject.toml has no dependencies list"
     pinned = re.findall(r'"([^"]+)"', block.group(1))
     assert pinned, "the dependencies list is empty"
-    lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    lines = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
     listed = [x.strip() for x in lines if x.strip() and not x.startswith("#")]
     assert sorted(listed) == sorted(pinned)
 

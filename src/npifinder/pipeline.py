@@ -27,13 +27,13 @@ from .llm import LLMClient
 from .matchers import (
     EnsembleMatcher,
     Matcher,
+    ensemble_plus,
     pool_matcher,
     registry_matcher,
     registry_reference,
 )
 from .normalize import prepare
 from .npi import is_valid_npi
-from .scoring import rule_scorer
 from .settings import AdjudicatorSettings
 
 # Approaches that use the hand-weighted rules.
@@ -88,13 +88,11 @@ def _build_azure(
         raise ValueError(f"{approach} needs a model client (Azure OpenAI settings)")
     if approach == "embedding":
         return build_embedding(pool, registry, client)
-    scorer = rule_scorer(plus=True)
-    reg, pol = registry_matcher(registry, scorer), pool_matcher(pool, scorer)
-    base = EnsembleMatcher([reg, pol], name="ensemble-plus")
+    parts = ensemble_plus(registry, pool)
     return LLMAdjudicator(
-        base,
-        reg,
-        pol,
+        parts.ensemble,
+        parts.registry,
+        parts.pool,
         client,
         threshold=threshold,
         min_margin=min_margin,
@@ -164,11 +162,7 @@ def build_matcher(
     if approach == "ensemble":
         return EnsembleMatcher([registry_matcher(registry), pool_matcher(pool)])
     if approach == "ensemble-plus":
-        scorer = rule_scorer(plus=True)
-        return EnsembleMatcher(
-            [registry_matcher(registry, scorer), pool_matcher(pool, scorer)],
-            name="ensemble-plus",
-        )
+        return ensemble_plus(registry, pool).ensemble
     if approach in ML_APPROACHES:
         if model not in MODELS:
             raise ValueError(f"Unknown model {model!r}; choose from {MODELS}")

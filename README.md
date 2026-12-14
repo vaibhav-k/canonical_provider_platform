@@ -32,7 +32,7 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | `npi.py` | NPI check-digit validation |
 | `normalize.py` | Cleans names, addresses and phones into comparable form |
 | `scoring.py` | Rule-based pair scoring (`pair_score`, `pair_score_plus`, `rule_scorer`) |
-| `matchers.py` | Blocking index, `ReferenceMatcher`, registry and pool matchers, `EnsembleMatcher` |
+| `matchers.py` | Blocking index, `ReferenceMatcher`, registry and pool matchers, `EnsembleMatcher`, and `ensemble_plus` (the one place the improved rule-based recipe is built) |
 | `abstain.py` | `GuardedMatcher`: estimates whether each prediction is right, trained on degraded copies of the verified records |
 | `settings.py` | Reads every Azure OpenAI and adjudicator setting from the environment or `.env` and checks them |
 | `prompts.py` | The built-in instructions for the chat model (editable copy in `prompts/adjudicator_system.txt`) |

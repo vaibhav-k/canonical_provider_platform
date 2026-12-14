@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 
 import pandas as pd
+from factories import JR_NPI, VALID_NPI
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -138,8 +139,8 @@ def _perturb(
     return {**base, **{f: other[f] for f in fields}}
 
 
-MOVED = ["address", "zip", "phone"]
-RENAMED = ["last_name"]
+MOVED_FIELDS = ["address", "zip", "phone"]
+RENAMED_FIELDS = ["last_name"]
 
 
 # The same provider after a move or a name change, which exercises the explained-change
@@ -155,7 +156,7 @@ related_pairs = st.builds(
     _related,
     records,
     records,
-    st.sampled_from([MOVED, RENAMED, MOVED + RENAMED, []]),
+    st.sampled_from([MOVED_FIELDS, RENAMED_FIELDS, MOVED_FIELDS + RENAMED_FIELDS, []]),
 )
 
 
@@ -196,7 +197,7 @@ def test_the_improved_scorer_never_lowers_a_score_except_by_veto(
 
 predictions = st.lists(
     st.tuples(
-        st.sampled_from(["", "1234567893", "1000000004"]),
+        st.sampled_from(["", VALID_NPI, JR_NPI]),
         st.floats(min_value=0.0, max_value=1.0),
         st.floats(min_value=0.0, max_value=1.0),
     ),
@@ -231,8 +232,8 @@ def test_a_stricter_bar_never_accepts_more(
 @given(st.floats(0.0, 1.0), st.floats(0.0, 1.0))
 def test_a_prediction_exactly_at_the_bar_is_kept(score: float, margin: float) -> None:
     """The bar is inclusive: score == threshold and margin == min_margin is accepted."""
-    frame = _frame([("1234567893", score, margin)])
-    assert decide(frame, score, margin)["decided_npi"].tolist() == ["1234567893"]
+    frame = _frame([(VALID_NPI, score, margin)])
+    assert decide(frame, score, margin)["decided_npi"].tolist() == [VALID_NPI]
 
 
 @given(predictions, st.floats(0.0, 1.0), st.floats(0.0, 1.0))

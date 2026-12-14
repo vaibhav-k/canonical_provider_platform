@@ -17,6 +17,19 @@ import pandas as pd
 from npifinder.llm import LLMError
 
 VALID_NPI = "1234567893"  # standard NPI check-digit example
+JR_NPI = "1000000004"  # Robert Patel Jr, who shares an address with VALID_NPI (Sr)
+LOPEZ_NPI = "1000000012"  # Maria Lopez, in Austin
+INVALID_NPI = "1234567894"  # VALID_NPI with the wrong check digit
+
+# The repository root, for tests that read files shipped with the code.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Azure settings that satisfy ``load_settings``, as the environment would hold them.
+AZURE_ENV = {
+    "AZURE_OPENAI_ENDPOINT": "https://res.openai.azure.com/",
+    "AZURE_OPENAI_CHAT_DEPLOYMENT": "chat-dep",
+    "AZURE_OPENAI_EMBEDDING_DEPLOYMENT": "embed-dep",
+}
 
 
 def registry() -> pd.DataFrame:
@@ -36,7 +49,7 @@ def registry() -> pd.DataFrame:
                 "phone": "214-555-0101",
             },
             {
-                "npi": "1000000004",
+                "npi": JR_NPI,
                 "first_name": "Robert",
                 "last_name": "Patel",
                 "suffix": "Jr",
@@ -48,7 +61,7 @@ def registry() -> pd.DataFrame:
                 "phone": "214-555-0101",
             },
             {
-                "npi": "1000000012",
+                "npi": LOPEZ_NPI,
                 "first_name": "Maria",
                 "last_name": "Lopez",
                 "suffix": "",
@@ -92,8 +105,8 @@ def training_pool() -> pd.DataFrame:
     for i, (npi, first, last) in enumerate(
         [
             (VALID_NPI, "Robert", "Patel"),
-            ("1000000004", "Robert", "Patel"),
-            ("1000000012", "Maria", "Lopez"),
+            (JR_NPI, "Robert", "Patel"),
+            (LOPEZ_NPI, "Maria", "Lopez"),
         ]
     ):
         rows.append(
@@ -113,6 +126,11 @@ def training_pool() -> pd.DataFrame:
             }
         )
     return pd.DataFrame(rows)
+
+
+def azure_env_file_text() -> str:
+    """``AZURE_ENV`` written as the lines of a ``.env`` file."""
+    return "".join(f"{name}={value}\n" for name, value in AZURE_ENV.items())
 
 
 def write_data_dir(

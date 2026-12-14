@@ -30,17 +30,15 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from .learned import Classifier
 from .matchers import (
     PREDICTION_COLUMNS,
-    EnsembleMatcher,
     ReferenceMatcher,
-    pool_matcher,
+    ensemble_plus,
     prediction_lookup,
-    registry_matcher,
     registry_reference,
     require_unique_ids,
 )
 from .normalize import Row, prepare
 from .npi import is_valid_npi
-from .scoring import COMPARATORS, WEIGHTS, rule_scorer
+from .scoring import COMPARATORS, WEIGHTS
 from .stress import PRESETS, as_dicts, rows_to_frame, stress_data
 
 # What the classifier sees for each record, in this order.
@@ -81,12 +79,10 @@ class Signals:
     """Computes the classifier's input features for a batch of records."""
 
     def __init__(self, registry: pd.DataFrame, pool: pd.DataFrame) -> None:
-        scorer = rule_scorer(plus=True)
-        self.registry_matcher: ReferenceMatcher = registry_matcher(registry, scorer)
-        self.pool_matcher: ReferenceMatcher = pool_matcher(pool, scorer)
-        self.ensemble = EnsembleMatcher(
-            [self.registry_matcher, self.pool_matcher], name="ensemble-plus"
-        )
+        parts = ensemble_plus(registry, pool)
+        self.registry_matcher: ReferenceMatcher = parts.registry
+        self.pool_matcher: ReferenceMatcher = parts.pool
+        self.ensemble = parts.ensemble
         self._by_npi: dict[str, Row] = {}
         self._crowd: dict[tuple[str, str], int] = {}
         for row in prepare(registry_reference(registry)):

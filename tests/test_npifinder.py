@@ -15,8 +15,17 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from factories import VALID_NPI, record, registry, training_pool, write_data_dir
+from factories import (
+    INVALID_NPI,
+    JR_NPI,
+    VALID_NPI,
+    record,
+    registry,
+    training_pool,
+    write_data_dir,
+)
 
+from npifinder.defaults import MIN_MARGIN, THRESHOLD
 from npifinder.evaluate import decide, metrics
 from npifinder.learned import (
     LearnedScorer,
@@ -45,7 +54,7 @@ from npifinder.pipeline import build_matcher
 def test_npi_check_digit() -> None:
     """A correct check digit passes; a wrong digit, short or empty value fails."""
     assert is_valid_npi(VALID_NPI)
-    assert not is_valid_npi("1234567894")
+    assert not is_valid_npi(INVALID_NPI)
     assert not is_valid_npi("123")
     assert not is_valid_npi("")
 
@@ -64,7 +73,7 @@ def test_registry_matcher_uses_nickname_and_suffix() -> None:
     pred = registry_matcher(registry()).predict(record()).iloc[0]
     assert pred["predicted_npi"] == VALID_NPI  # Sr, not Jr
     pred_jr = registry_matcher(registry()).predict(record(suffix="Jr")).iloc[0]
-    assert pred_jr["predicted_npi"] == "1000000004"
+    assert pred_jr["predicted_npi"] == JR_NPI
 
 
 def test_unknown_provider_gets_low_score() -> None:
@@ -88,7 +97,7 @@ def test_unknown_provider_gets_low_score() -> None:
 def test_pool_matcher_ignores_invalid_npis() -> None:
     """Pool records with a malformed NPI are never copied from."""
     pool = pd.concat(
-        [record(npi="1234567890"), record(record_id="r2", npi=VALID_NPI)],
+        [record(npi=INVALID_NPI), record(record_id="r2", npi=VALID_NPI)],
         ignore_index=True,
     )
     pred = pool_matcher(pool).predict(record(record_id="q")).iloc[0]
@@ -123,12 +132,14 @@ def test_decide_and_metrics() -> None:
             "quality_tier": ["A", "A", "C"],
         }
     )
-    result = metrics(decide(preds, threshold=0.85, min_margin=0.03), key).iloc[0]
+    result = metrics(
+        decide(preds, threshold=THRESHOLD, min_margin=MIN_MARGIN), key
+    ).iloc[0]
     assert result["coverage"] == pytest.approx(2 / 3)
     assert result["correct_rate"] == pytest.approx(1 / 3)
     assert result["wrong_rate"] == pytest.approx(1 / 3)
     assert result["precision"] == pytest.approx(0.5)
-    by_tier = metrics(decide(preds, 0.85, 0.03), key, by="quality_tier")
+    by_tier = metrics(decide(preds, THRESHOLD, MIN_MARGIN), key, by="quality_tier")
     assert set(by_tier["group"]) == {"A", "C"}
 
 
@@ -281,7 +292,7 @@ def test_ensemble_margin_is_limited_by_a_matchers_own_tie() -> None:
 def test_prediction_does_not_depend_on_reference_row_order() -> None:
     """Exact ties are broken the same way whatever order the reference rows come in."""
     tied = pd.concat([registry().iloc[:2], registry().iloc[:2]]).reset_index(drop=True)
-    tied.loc[2:, "npi"] = ["1000000004", VALID_NPI]  # same people, ids swapped
+    tied.loc[2:, "npi"] = [JR_NPI, VALID_NPI]  # same people, ids swapped
     a = registry_matcher(tied).predict(record())
     b = registry_matcher(tied.iloc[::-1].reset_index(drop=True)).predict(record())
     assert a.loc[0, "predicted_npi"] == b.loc[0, "predicted_npi"]

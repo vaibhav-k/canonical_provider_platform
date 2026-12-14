@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import pandas as pd
+from factories import JR_NPI, VALID_NPI
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -17,7 +18,7 @@ from npifinder.evaluate import (
 )
 from npifinder.matchers import PREDICTION_COLUMNS
 
-RIGHT, WRONG = "1234567893", "1000000004"
+RIGHT, WRONG = VALID_NPI, JR_NPI
 
 
 def predictions(rows: list[tuple[str, str, float, float]]) -> pd.DataFrame:

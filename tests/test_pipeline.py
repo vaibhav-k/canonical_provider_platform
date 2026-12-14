@@ -8,10 +8,20 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from factories import VALID_NPI, record, registry, training_pool, write_data_dir
+from factories import (
+    VALID_NPI,
+    StubClient,
+    record,
+    record_fields,
+    registry,
+    training_pool,
+    write_data_dir,
+)
 
+from npifinder.abstain import Signals
+from npifinder.defaults import MIN_MARGIN, THRESHOLD
 from npifinder.learned import LearnedScorer, pair_features, pairs_from_labelled
-from npifinder.matchers import PREDICTION_COLUMNS
+from npifinder.matchers import PREDICTION_COLUMNS, ensemble_plus
 from npifinder.normalize import prepare
 from npifinder.pipeline import APPROACHES, build_matcher, load_data_dir, read_csv
 
@@ -121,3 +131,66 @@ def test_the_pool_matcher_still_finds_a_provider_via_its_pool_record() -> None:
     pool = record(record_id="p1", npi=VALID_NPI)
     row = build_matcher("pool", pool, registry()).predict(record()).iloc[0]
     assert row["predicted_npi"] == VALID_NPI
+
+
+MOVED_VALUES = {"address": "900 Pine Rd", "zip": "99999", "phone": "(999) 555-0000"}
+
+
+def _probe_records() -> pd.DataFrame:
+    """
+    Records that tell the plain scorer from the improved one.
+
+    A match, a moved provider (explained change), a Jr, and an unknown surname.
+    """
+    rows = [
+        record_fields(record_id="a"),
+        record_fields(record_id="b", **MOVED_VALUES),
+        record_fields(record_id="c", suffix="Jr"),
+        record_fields(record_id="d", last_name="Nobody"),
+    ]
+    return pd.DataFrame(rows)
+
+
+def test_ensemble_plus_exposes_its_parts() -> None:
+    """The factory returns the registry matcher, the pool matcher and their ensemble."""
+    parts = ensemble_plus(registry(), training_pool())
+    assert parts.registry.name == "registry"
+    assert parts.pool.name == "pool"
+    assert parts.ensemble.name == "ensemble-plus"
+    assert parts.ensemble.matchers == [parts.registry, parts.pool]
+
+
+def test_ensemble_plus_uses_the_improved_scorer() -> None:
+    """A moved provider is explained, which the plain ensemble does not do."""
+    plus = ensemble_plus(registry(), training_pool()).ensemble.predict(_probe_records())
+    plain = build_matcher("ensemble", training_pool(), registry()).predict(
+        _probe_records()
+    )
+    moved_plus = plus[plus["record_id"] == "b"].iloc[0]["score"]
+    moved_plain = plain[plain["record_id"] == "b"].iloc[0]["score"]
+    assert moved_plus > moved_plain
+
+
+def test_every_user_of_the_recipe_agrees_with_the_factory() -> None:
+    """``build_matcher`` and the guarded features give the factory's predictions."""
+    expected = ensemble_plus(registry(), training_pool()).ensemble.predict(
+        _probe_records()
+    )
+    by_name = build_matcher("ensemble-plus", training_pool(), registry())
+    pd.testing.assert_frame_equal(by_name.predict(_probe_records()), expected)
+    signals = Signals(registry(), training_pool())
+    pd.testing.assert_frame_equal(signals.ensemble.predict(_probe_records()), expected)
+    llm = build_matcher(
+        "ensemble-llm",
+        training_pool(),
+        registry(),
+        client=StubClient(choice="none"),
+    )
+    base = llm.predict(_probe_records())
+    # With a model that always answers "none", only the borderline records can change
+    # and they become abstentions; every accepted record keeps its base prediction.
+    accepted = expected[
+        (expected["score"] >= THRESHOLD) & (expected["margin"] >= MIN_MARGIN)
+    ]
+    kept = base[base["record_id"].isin(accepted["record_id"])]
+    assert kept["predicted_npi"].tolist() == accepted["predicted_npi"].tolist()

@@ -19,7 +19,7 @@ from .evaluate import (
 )
 from .learned import MODELS
 from .llm import AzureClient, BudgetedClient, check_deployments
-from .matchers import pool_matcher, registry_matcher, top_across
+from .matchers import ensemble_plus, top_across
 from .pipeline import (
     APPROACHES,
     AZURE_APPROACHES,
@@ -35,7 +35,6 @@ from .recall import (
     reachable_npis,
     recall_table,
 )
-from .scoring import rule_scorer
 from .settings import AzureSettings, SettingsError, load_settings
 from .stress import PRESETS, stress_data
 
@@ -224,8 +223,7 @@ def _recall(
     ``--recall embedding`` the embedding matcher is added, along with the two merged by
     alternating ranks, which holds the same number of candidates as one source.
     """
-    scorer = rule_scorer(plus=True)
-    blocking = [registry_matcher(registry, scorer), pool_matcher(pool, scorer)]
+    blocking = ensemble_plus(registry, pool).sources
     embedder = build_embedding(pool, registry, client) if client else None
     reachable = reachable_npis(registry, pool)
     key: dict[str, str] = {}

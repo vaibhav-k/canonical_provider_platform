@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 import pandas as pd
@@ -457,3 +458,49 @@ class EnsembleMatcher:
                 )
             )
         return pd.DataFrame(out, columns=PREDICTION_COLUMNS)
+
+
+@dataclass(frozen=True)
+class EnsemblePlus:
+    """
+    The ensemble-plus matcher together with the two matchers it combines.
+
+    Callers that only predict use ``ensemble``. Callers that need each source on its
+    own (candidate lists, per-source features, the adjudicator) use ``registry`` and
+    ``pool``, which are the very objects inside ``ensemble``.
+    """
+
+    registry: ReferenceMatcher
+    pool: ReferenceMatcher
+    ensemble: EnsembleMatcher
+
+    @property
+    def sources(self) -> list[ReferenceMatcher]:
+        """The registry and pool matchers, in the order the ensemble uses them."""
+        return [self.registry, self.pool]
+
+
+def ensemble_plus(registry: pd.DataFrame, pool: pd.DataFrame) -> EnsemblePlus:
+    """
+    Build the improved rule-based matcher: registry and pool with the plus scorer.
+
+    The plus scorer adds the suffix and middle-initial veto and the explained-change
+    rule (see ``scoring.pair_score_plus``). This is the one place that recipe is
+    written down; ``ensemble-plus``, ``ensemble-llm``, ``ensemble-guarded`` and the
+    recall report all start from it.
+
+    Args:
+        registry: One row per NPI.
+        pool: Source records; those with a valid NPI are used as a reference.
+
+    Returns:
+        The two matchers and the ensemble named ``ensemble-plus``.
+    """
+    scorer = rule_scorer(plus=True)
+    registry_side = registry_matcher(registry, scorer)
+    pool_side = pool_matcher(pool, scorer)
+    return EnsemblePlus(
+        registry=registry_side,
+        pool=pool_side,
+        ensemble=EnsembleMatcher([registry_side, pool_side], name="ensemble-plus"),
+    )

@@ -16,10 +16,21 @@ from typing import Any
 
 import pandas as pd
 import pytest
-from factories import VALID_NPI, StubClient, record, registry, training_pool
+from factories import (
+    AZURE_ENV,
+    JR_NPI,
+    LOPEZ_NPI,
+    REPO_ROOT,
+    VALID_NPI,
+    StubClient,
+    record,
+    registry,
+    training_pool,
+)
 
 from npifinder import cli
 from npifinder.adjudicate import LLMAdjudicator, describe_prompt
+from npifinder.defaults import MIN_MARGIN, THRESHOLD
 from npifinder.embedding import EmbeddingMatcher
 from npifinder.llm import (
     AzureClient,
@@ -40,11 +51,6 @@ from npifinder.settings import (
     parse_dotenv,
 )
 
-GOOD_ENV = {
-    "AZURE_OPENAI_ENDPOINT": "https://res.openai.azure.com/",
-    "AZURE_OPENAI_CHAT_DEPLOYMENT": "chat-dep",
-    "AZURE_OPENAI_EMBEDDING_DEPLOYMENT": "embed-dep",
-}
 SETTINGS = AzureSettings(
     endpoint="https://res.openai.azure.com",
     chat_deployment="chat-dep",
@@ -61,7 +67,7 @@ def test_dotenv_parsing() -> None:
 
 def test_settings_load_and_normalise() -> None:
     """A good environment loads; the trailing slash goes and blanks become None."""
-    s = load_settings(GOOD_ENV, dotenv=None)
+    s = load_settings(AZURE_ENV, dotenv=None)
     assert s.endpoint == "https://res.openai.azure.com"
     assert (s.api_key, s.reasoning_effort, s.max_calls) == (None, None, 2000)
 
@@ -79,14 +85,14 @@ def test_settings_report_every_problem_at_once() -> None:
 
 def test_settings_reject_the_example_placeholder() -> None:
     """An endpoint copied from .env.example without editing is refused."""
-    env = {**GOOD_ENV, "AZURE_OPENAI_ENDPOINT": "https://YOUR-RESOURCE-NAME.x.com"}
+    env = {**AZURE_ENV, "AZURE_OPENAI_ENDPOINT": "https://YOUR-RESOURCE-NAME.x.com"}
     with pytest.raises(SettingsError, match="placeholder"):
         load_settings(env, dotenv=None)
 
 
 def test_settings_need_only_what_the_run_uses(tmp_path: Path) -> None:
     """An embedding-only run does not need a chat deployment; env beats the file."""
-    env = {k: v for k, v in GOOD_ENV.items() if "CHAT" not in k}
+    env = {k: v for k, v in AZURE_ENV.items() if "CHAT" not in k}
     assert load_settings(env, dotenv=None, need=("embedding",)).chat_deployment == ""
     with pytest.raises(SettingsError, match="CHAT"):
         load_settings(env, dotenv=None)
@@ -96,7 +102,7 @@ def test_settings_need_only_what_the_run_uses(tmp_path: Path) -> None:
         "https://f.openai.azure.com\n",
         encoding="utf-8",
     )
-    merged = load_settings(GOOD_ENV, dotenv=file)
+    merged = load_settings(AZURE_ENV, dotenv=file)
     assert merged.chat_deployment == "chat-dep"  # the environment wins
     only_file = load_settings({}, dotenv=file, need=("chat",))
     assert only_file.chat_deployment == "from-file"
@@ -206,7 +212,7 @@ def test_adjudicator_settles_a_borderline_record() -> None:
     assert row["method"] == "ensemble-llm"
     assert row["score"] == 0.95
     assert row["margin"] == 1.0
-    assert row["predicted_npi"] in {VALID_NPI, "1000000004"}
+    assert row["predicted_npi"] in {VALID_NPI, JR_NPI}
     assert "1." in client.prompts[0]
     assert "2." in client.prompts[0]
     assert client.schemas[0]["properties"]["choice"]["enum"][-1] == "none"
@@ -227,7 +233,7 @@ def test_adjudicator_leaves_accepted_predictions_alone() -> None:
         phone="512-555-0102",
     )
     row = matcher.predict(maria).iloc[0]
-    assert row["predicted_npi"] == "1000000012"
+    assert row["predicted_npi"] == LOPEZ_NPI
     assert client.prompts == []
     assert matcher.asked == 0
 
@@ -249,7 +255,7 @@ def test_adjudicator_medium_confidence_is_below_the_default_threshold() -> None:
     row = (
         _adjudicator(StubClient(confidence="medium")).predict(record(suffix="")).iloc[0]
     )
-    assert row["score"] == 0.80 < 0.85
+    assert row["score"] == 0.80 < THRESHOLD
 
 
 def test_adjudicator_keeps_base_predictions_when_the_budget_runs_out() -> None:
@@ -264,7 +270,7 @@ def test_adjudicator_keeps_base_predictions_when_the_budget_runs_out() -> None:
     row = matcher.predict(record(suffix="")).iloc[0]
     assert matcher.stopped_early
     assert row["method"] == "ensemble-llm"
-    assert row["margin"] < 0.03  # still the base tie
+    assert row["margin"] < MIN_MARGIN  # still the base tie
 
 
 def test_azure_approaches_need_a_client() -> None:
@@ -290,7 +296,7 @@ def test_embedding_matcher_finds_the_nearest_provider() -> None:
             phone="512-555-0102",
         )
     ).iloc[0]
-    assert row["predicted_npi"] == "1000000012"
+    assert row["predicted_npi"] == LOPEZ_NPI
     assert row["margin"] > 0
 
 
@@ -301,16 +307,11 @@ def registry_frame() -> pd.DataFrame:
 
 
 def test_cli_stops_with_one_readable_line_when_settings_are_missing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     """A missing endpoint is a short message, not a traceback."""
-    for name in GOOD_ENV:
-        monkeypatch.delenv(name, raising=False)
     with pytest.raises(SystemExit, match="Azure OpenAI settings"):
         cli.main(["--check-azure", "--env-file", str(tmp_path / "none.env")])
-
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_repo_prompt_file_matches_the_built_in_default() -> None:
@@ -321,7 +322,7 @@ def test_repo_prompt_file_matches_the_built_in_default() -> None:
 
 def test_defaults_need_nothing_in_env() -> None:
     """With only the required names set, every knob has its documented default."""
-    settings = load_settings(GOOD_ENV, dotenv=None)
+    settings = load_settings(AZURE_ENV, dotenv=None)
     assert settings.max_completion_tokens == 4000
     assert settings.embed_batch == 256
     assert settings.timeout_seconds is None
@@ -335,7 +336,7 @@ def test_every_knob_is_read_from_the_environment(tmp_path: Path) -> None:
     prompt = tmp_path / "p.txt"
     prompt.write_text("  Be strict.\n", encoding="utf-8")
     env = {
-        **GOOD_ENV,
+        **AZURE_ENV,
         "AZURE_OPENAI_MAX_COMPLETION_TOKENS": "1000",
         "AZURE_OPENAI_EMBEDDING_BATCH_SIZE": "64",
         "AZURE_OPENAI_TIMEOUT_SECONDS": "30",
@@ -373,7 +374,7 @@ def test_every_knob_is_read_from_the_environment(tmp_path: Path) -> None:
 def test_bad_values_are_named(name: str, value: str, message: str) -> None:
     """A bad value is reported by variable name."""
     with pytest.raises(SettingsError, match=message) as info:
-        load_settings({**GOOD_ENV, name: value}, dotenv=None)
+        load_settings({**AZURE_ENV, name: value}, dotenv=None)
     assert name in str(info.value)
 
 
@@ -382,7 +383,7 @@ def test_an_empty_prompt_file_is_rejected(tmp_path: Path) -> None:
     blank = tmp_path / "blank.txt"
     blank.write_text("\n", encoding="utf-8")
     with pytest.raises(SettingsError, match="is empty"):
-        load_settings({**GOOD_ENV, "NPIFINDER_LLM_PROMPT_FILE": str(blank)}, None)
+        load_settings({**AZURE_ENV, "NPIFINDER_LLM_PROMPT_FILE": str(blank)}, None)
 
 
 def test_no_endpoint_needed_when_nothing_is_called() -> None:
@@ -406,13 +407,9 @@ def test_custom_prompt_candidates_and_scores_reach_the_model() -> None:
 
 
 def test_show_prompt_works_without_azure_settings(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """``--show-prompt`` prints the prompt and exits without an endpoint."""
-    for name in GOOD_ENV:
-        monkeypatch.delenv(name, raising=False)
     cli.main(["--show-prompt", "--env-file", str(tmp_path / "none.env")])
     out = capsys.readouterr().out
     assert DEFAULT_SYSTEM_PROMPT in out
