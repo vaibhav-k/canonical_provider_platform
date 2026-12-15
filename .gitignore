@@ -15,4 +15,3 @@ outputs/
 htmlcov/
 coverage.xml
 docs/*.pptx
-docs/*.md

@@ -1,6 +1,6 @@
 # Understanding the results
 
-This page explains what `npifinder` reports, what the numbers on the synthetic data mean, and how far to trust them. All figures come from the default run (`npifinder`, threshold 0.85, margin 0.03) on the synthetic dataset. They show how the approaches compare. They are not a forecast for real Perspecta data. Every table here was regenerated on 14 December 2026 (Python 3.13, pandas 3.1.2, scikit-learn 1.10, rapidfuzz 3.14) and matched.
+This page explains what `npifinder` reports, what the numbers on the synthetic data mean, and how far to trust them. All figures come from the default run (`npifinder`, threshold 0.85, margin 0.03) on the synthetic dataset. They show how the approaches compare. They are not a forecast for real Perspecta data. The main results, threshold sweep, learned-matcher and stress tables were regenerated on 16 December 2026 (Python 3.13, pandas 3.1.2, scikit-learn 1.10, rapidfuzz 3.14) and the figures here match that run. The tie-order, case-type and recall tables were last run on 14 December and have not been re-run since the `normalize.py` changes.
 
 ## What is being tested
 
@@ -57,7 +57,7 @@ The tool keeps the NPI only if the score is at least `--threshold` (0.85) and th
 | ensemble-plus | hidden_npi | 97.3% | 100% | 97.3% | 0.0% |
 | ensemble-plus | no_npi | 93.3% | 100% | 93.3% | 0.0% |
 | ensemble-guarded | hidden_npi | 99.3% | 98.7% | 98.0% | 1.3% |
-| ensemble-guarded | no_npi | 95.3% | 99.7% | 95.0% | 0.3% |
+| ensemble-guarded | no_npi | 96.0% | 99.3% | 95.3% | 0.7% |
 
 The learned matchers are in [their own section](#learned-matchers). `ensemble-guarded` has the highest coverage here, and the only wrong merges among the rule-based approaches on clean data (see [its section](#learned-accept-or-abstain-ensemble-guarded)).
 
@@ -161,13 +161,13 @@ Results at the default threshold and margin:
 | ensemble (rules) | - | 96.0% / 0.0% | 91.7% / 0.0% |
 | ensemble-plus (rules) | - | 97.3% / 0.0% | 93.3% / 0.0% |
 | ml-labelled | logreg | 94.3% / 1.3% | 87.3% / 0.7% |
-| ml-labelled | gbm | 90.2% / 1.5% | 81.7% / 2.0% |
+| ml-labelled | gbm | 90.0% / 1.0% | 81.3% / 1.3% |
 | ml-distant | logreg | 95.8% / 0.0% | 90.3% / 0.0% |
-| ml-distant | gbm | 96.0% / 1.0% | 91.7% / 0.7% |
+| ml-distant | gbm | 95.5% / 0.0% | 91.3% / 0.3% |
 
 What to take from it:
 
-1. **No learned matcher beats the rule-based ones.** The best, ml-distant with logistic regression, is level with the plain ensemble on hidden-NPI and about 1.4 points lower on no-NPI. It is 1.5 to 3 points below ensemble-plus. The tree model fills in as many records but makes wrong merges (1.0% on hidden-NPI), which is above the 0.5% target.
+1. **No learned matcher beats the rule-based ones.** The best, ml-distant with logistic regression, is level with the plain ensemble on hidden-NPI and about 1.4 points lower on no-NPI. It is 1.5 to 3 points below ensemble-plus. The tree model trained on the 500 labelled pairs makes wrong merges (1.0% on hidden-NPI, 1.3% on no-NPI), which is above the 0.5% target; trained on records that already have an NPI it makes 0.0% and 0.3%.
 2. **500 labelled pairs are not enough here.** ml-labelled is the weakest in every row. It sees few examples of each hard case, and the 500 pairs are a sample of hard cases rather than of the whole population.
 3. **Learning from records that already have an NPI works better than learning from 500 pairs.** ml-distant had thousands of training pairs for free. The risk is that those records are the easy 9-10% of the data, so the model may not learn the hard cases well.
 4. **Trees are less safe than logistic regression at this data size.** More flexible models give more confident scores on borderline pairs, which is the wrong direction when a wrong merge costs more than a missed match.
@@ -224,20 +224,20 @@ The stress test showed that most wrong merges are look-alikes accepted because t
 
 It needs no answer key. Up to 3000 pool records that already carry a valid NPI are treated as test records: their NPI is hidden, they leave the pool, and the data is degraded at each of the four stress levels. The hidden NPI says whether the matcher was right. In this evaluation the NPIs of the test providers are kept out of training. Building it takes a few seconds.
 
-Mean of three seeds over both test files (700 records), correct rate / wrong rate. Every figure comes from `npifinder --approaches ensemble-plus ensemble-guarded --stress LEVEL --seed N --threshold T` with the default margin of 0.03 (the guarded matcher's margin is always 1, so the margin rule changes nothing for it):
+Mean of seeds 0, 1, and 2 over both test files (700 records, weighted by record count), correct rate / wrong rate. Every figure comes from `npifinder --approaches ensemble-plus ensemble-guarded --stress LEVEL --seed N --threshold T` with the default margin of 0.03 (the guarded matcher's margin is always 1, so the margin rule changes nothing for it):
 
 | Level | ensemble-plus, threshold 0.85 | ensemble-plus, threshold 0.95 | guarded, threshold 0.85 | guarded, threshold 0.95 |
 | --- | --- | --- | --- | --- |
-| none | 95.6% / 0.00% | 94.6% / 0.00% | 96.7% / 0.87% | 92.9% / 0.70% |
-| mild | 94.7% / 0.29% | 92.3% / 0.14% | 95.0% / 0.97% | 91.7% / 0.45% |
-| realistic | 89.2% / 1.48% | 82.6% / 0.90% | 89.2% / 1.48% | 84.3% / 0.61% |
-| harsh | 77.1% / 3.11% | 66.0% / 1.38% | 76.3% / 1.78% | 66.6% / 0.75% |
+| none | 95.6% / 0.00% | 94.6% / 0.00% | 96.8% / 1.04% | 92.9% / 0.87% |
+| mild | 94.7% / 0.29% | 92.3% / 0.14% | 95.0% / 1.01% | 90.7% / 0.66% |
+| realistic | 89.2% / 1.48% | 82.6% / 0.90% | 89.2% / 1.34% | 84.2% / 0.94% |
+| harsh | 77.1% / 3.11% | 66.0% / 1.38% | 76.4% / 1.88% | 66.0% / 0.80% |
 
 What to take from it:
 
-1. **At a high threshold and heavy degradation it helps.** At 0.95 guarded makes about a third fewer wrong merges than ensemble-plus at the realistic level (0.61% against 0.90%) and about 45% fewer at the harsh level (0.75% against 1.38%), with the same or a slightly higher correct rate. At 0.85 the realistic level shows no gain, and at the harsh level the fewer wrong merges come with 0.8 points less correct rate.
-2. **It does not reach the 0.5% target** at the realistic or harsh levels, and **it is worse on clean data**: 0.7% to 0.9% wrong merges where the rules make none, and up to 1.7 points lower correct rate at 0.95 (clean data). It learns a balance between the conditions it was trained on. When the real data is cleaner than the training mix, it will be over-cautious in some places and still make wrong merges in others; when it is messier, it will not be cautious enough.
-3. **The gain from not needing an answer key has a price.** An earlier experiment (not part of the command line) trained the classifier on half of the test records themselves and reached 0.4% wrong at 87.0% correct at the realistic level and a 0.95 threshold. The version here, which learns only from the pool, reaches 0.61% at 84.3%. Expect real-data results to fall short of the in-distribution numbers in the same way.
+1. **It helps only under heavy degradation.** At the harsh level and a 0.95 threshold guarded makes about 40% fewer wrong merges than ensemble-plus (0.80% against 1.38%) at the same correct rate. At the realistic level it gains little: 0.94% against 0.90% wrong at 0.95 (no gain, with a 1.6 point higher correct rate) and 1.34% against 1.48% at 0.85. At 0.85 and the harsh level the fewer wrong merges (1.88% against 3.11%) come with 0.7 points less correct rate.
+2. **It does not reach the 0.5% target** at the realistic or harsh levels, and **it is worse on clean data**: 0.9% to 1.0% wrong merges where the rules make none, and up to 1.7 points lower correct rate at 0.95 (clean data). It learns a balance between the conditions it was trained on. When the real data is cleaner than the training mix, it will be over-cautious in some places and still make wrong merges in others; when it is messier, it will not be cautious enough.
+3. **The gain from not needing an answer key has a price.** An earlier experiment (not part of the command line) trained the classifier on half of the test records themselves and reached 0.4% wrong at 87.0% correct at the realistic level and a 0.95 threshold. The version here, which learns only from the pool, reaches 0.94% at 84.2%. Expect real-data results to fall short of the in-distribution numbers in the same way.
 4. **What this does and does not show.** The training conditions are the stress levels, which are guesses. A classifier trained only on clean data was far worse, with wrong merges of 5% at the realistic level in one split, so the guesses matter. Real verified records, degraded in ways measured from real NPPES data, are the proper next step.
 
 ## Azure OpenAI approaches

@@ -115,7 +115,7 @@ Metrics: `coverage` (records given an NPI), `precision` (correct among those), `
 
 ## Results on the synthetic data (threshold 0.85, margin 0.03)
 
-Re-run on 14 December 2026 with Python 3.13, pandas 3.1.2, scikit-learn 1.10 and rapidfuzz 3.14: every figure below and in `docs/results.md` reproduces.
+Re-run on 16 December 2026 with Python 3.13, pandas 3.1.2, scikit-learn 1.10 and rapidfuzz 3.14: the figures in this table reproduce. The tie-order, case-type and recall tables in `docs/results.md` have not been re-run since the latest `normalize.py` changes.
 
 For how to read these numbers, where each approach fails and why they are optimistic, see [docs/results.md](docs/results.md).
 
@@ -130,7 +130,7 @@ For how to read these numbers, where each approach fails and why they are optimi
 | ensemble-plus | hidden NPI | 97.3% | 100% | 0.0% |
 | ensemble-plus | no NPI | 93.3% | 100% | 0.0% |
 | ensemble-guarded | hidden NPI | 99.3% | 98.7% | 1.3% |
-| ensemble-guarded | no NPI | 95.3% | 99.7% | 0.3% |
+| ensemble-guarded | no NPI | 96.0% | 99.3% | 0.7% |
 | ml-distant (logreg) | hidden NPI | 95.8% | 100% | 0.0% |
 | ml-distant (logreg) | no NPI | 90.3% | 100% | 0.0% |
 | ml-labelled (logreg) | hidden NPI | 95.5% | 98.7% | 1.3% |
@@ -171,7 +171,7 @@ Two approaches call Azure OpenAI deployments. They are opt-in, and the rest of t
 npifinder --show-prompt
 ```
 
-It needs no Azure settings. The system prompt is the text in `src/npifinder/prompts.py`. To use your own wording, copy `prompts/adjudicator_system.txt`, edit it and set `NPIFINDER_LLM_PROMPT_FILE` to your copy. The user message lists the record and its numbered candidates, and the answer is forced into a JSON schema (a candidate number or `none`, a confidence, a short reason). Those two are part of the code, so a custom prompt should describe how to judge, not how to format the answer.
+It needs no Azure settings. The system prompt is the text in `src/npifinder/prompts.py`. To use your own wording, copy `prompts/adjudicator_system.txt` (or `prompts/adjudicator_strict.txt`, a stricter wording that defaults to `none` unless the evidence is clear), edit it and set `NPIFINDER_LLM_PROMPT_FILE` to your copy. The whole file is sent to Azure as the system prompt, so keep anything private out of it. The user message lists the record and its numbered candidates, and the answer is forced into a JSON schema (a candidate number or `none`, a confidence, a short reason). Those two are part of the code, so a custom prompt should describe how to judge, not how to format the answer.
 
 Everything else is in `.env`, with a comment for each variable in `.env.example`:
 
@@ -220,7 +220,7 @@ Write a class with a `name` and a `predict(records)` method that returns the col
 
 - Synthetic data only. Nothing here has been run against real NPPES or Perspecta data. `--stress` makes the data messier in controlled ways, but its levels are guesses, not measurements of real data.
 - On a sample of a few hundred records, "0 wrong" does not show the 0.5% target is met: the 95% interval for zero errors in 400 records reaches about 1%. Use `--intervals`.
-- The matchers always pick a best candidate. When the true provider is in neither the registry nor the pool, the best candidate is a look-alike, and the system can only avoid a wrong merge by abstaining. `ensemble-guarded` is a first attempt at detecting this. At a 0.95 threshold it makes about a third fewer wrong merges than ensemble-plus at the realistic stress level (0.61% against 0.90%) and about half as many at the harsh level, and both are still above the 0.5% target. At 0.85 it gains nothing at the realistic level. On clean data it makes wrong merges where the rules make none, and it is trained on degradations that are guesses.
+- The matchers always pick a best candidate. When the true provider is in neither the registry nor the pool, the best candidate is a look-alike, and the system can only avoid a wrong merge by abstaining. `ensemble-guarded` is a first attempt at detecting this. At a 0.95 threshold it makes about 40% fewer wrong merges than ensemble-plus at the harsh stress level (0.80% against 1.38%), but no fewer at the realistic level (0.94% against 0.90%), and both are above the 0.5% target there. At 0.85 it gains little at the realistic level. On clean data it makes wrong merges where the rules make none, and it is trained on degradations that are guesses.
 - `ensemble-llm` is measured on three seeds at two thresholds and `embedding` on one clean-data run (see [Azure OpenAI](#azure-openai)). The adjudicator can only help where the true provider is among the candidates, and it cannot fix a wrong merge caused by the true provider being absent from both references.
 - Weights and blocking keys are hand-set, not learned.
 - Matching is record against reference. It does not cluster providers or keep IDs stable between runs.

@@ -22,6 +22,8 @@ How the modules fit together, from the data to the result:
   OpenAI approaches (``.env`` settings, the chat model's instructions, the request
   budget, the borderline-record adjudicator and the embedding matcher).
 * ``cli``: the ``npifinder`` command that runs and compares approaches.
+* ``demo``: the ``npifinder-demo`` command, a local web page that runs the Azure
+  approaches on the sample data.
 """
 
 __version__ = "0.5.5"
