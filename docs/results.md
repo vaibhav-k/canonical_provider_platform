@@ -1,6 +1,6 @@
 # Understanding the results
 
-This page explains what `npifinder` reports, what the numbers on the synthetic data mean, and how far to trust them. All figures come from the default run (`npifinder`, threshold 0.85, margin 0.03) on the synthetic dataset. They show how the approaches compare. They are not a forecast for real Perspecta data. The main results, threshold sweep, learned-matcher and stress tables were regenerated on 16 December 2026 (Python 3.13, pandas 3.1.2, scikit-learn 1.10, rapidfuzz 3.14) and the figures here match that run. The tie-order, case-type and recall tables were last run on 14 December and have not been re-run since the `normalize.py` changes.
+This page explains what `npifinder` reports, what the numbers on the synthetic data mean, and how far to trust them. All figures come from the default run (`npifinder`, threshold 0.85, margin 0.03) on the synthetic dataset. They show how the approaches compare. They are not a forecast for real Perspecta data. The main results, threshold sweep, learned-matcher and stress tables were regenerated on 16 December 2026 (Python 3.13, pandas 3.1.2, scikit-learn 1.10, rapidfuzz 3.14) and the figures here match that run. The tie-order, case-type and recall tables were re-run the same day and match.
 
 ## What is being tested
 
@@ -194,10 +194,10 @@ Correct rate, hidden_npi / no_npi:
 | --- | --- | --- | --- | --- |
 | registry | 95.3% / 93.0% | 85.6% / 84.1% | 72.4% / 70.2% | 54.3% / 54.0% |
 | pool | 93.2% / 74.7% | 84.7% / 67.6% | 65.9% / 52.6% | 48.2% / 36.3% |
-| ensemble | 96.0% / 91.7% | 94.3% / 90.0% | 88.7% / 80.9% | 74.3% / 68.4% |
+| ensemble | 96.0% / 91.7% | 94.4% / 90.0% | 88.8% / 80.9% | 74.3% / 68.6% |
 | ensemble-plus | 97.3% / 93.3% | 96.4% / 92.3% | 92.4% / 84.9% | 80.7% / 72.2% |
-| ml-labelled | 94.3% / 87.3% | 83.8% / 76.4% | 63.9% / 54.3% | 41.3% / 36.6% |
-| ml-distant | 95.8% / 90.3% | 85.8% / 78.9% | 65.0% / 56.4% | 42.6% / 38.2% |
+| ml-labelled | 94.3% / 87.3% | 83.8% / 76.4% | 63.9% / 54.2% | 41.3% / 36.4% |
+| ml-distant | 95.8% / 90.3% | 85.8% / 78.9% | 65.0% / 56.4% | 42.5% / 37.9% |
 
 Wrong rate, hidden_npi / no_npi:
 

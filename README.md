@@ -115,7 +115,7 @@ Metrics: `coverage` (records given an NPI), `precision` (correct among those), `
 
 ## Results on the synthetic data (threshold 0.85, margin 0.03)
 
-Re-run on 16 December 2026 with Python 3.13, pandas 3.1.2, scikit-learn 1.10 and rapidfuzz 3.14: the figures in this table reproduce. The tie-order, case-type and recall tables in `docs/results.md` have not been re-run since the latest `normalize.py` changes.
+Re-run on 16 December 2026 with Python 3.13, pandas 3.1.2, scikit-learn 1.10 and rapidfuzz 3.14: the figures in this table reproduce, and the tables in `docs/results.md` were re-run the same day (see the note at the top of that file).
 
 For how to read these numbers, where each approach fails and why they are optimistic, see [docs/results.md](docs/results.md).
 

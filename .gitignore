@@ -15,3 +15,4 @@ outputs/
 htmlcov/
 coverage.xml
 docs/*.pptx
+docs/*Speaker_Script.md
