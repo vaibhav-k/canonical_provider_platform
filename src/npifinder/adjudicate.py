@@ -30,6 +30,7 @@ this module, because the code that reads the answer depends on them.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import pandas as pd
@@ -137,6 +138,102 @@ def _schema(ids: list[str], confidences: list[str]) -> dict[str, Any]:
     }
 
 
+@dataclass(frozen=True)
+class Request:
+    """
+    One request to the chat model, exactly as it is sent.
+
+    Attributes:
+        system: The instructions.
+        user: The record and its numbered candidates.
+        schema: The JSON schema the answer must fit.
+        record_text: The record's line as it appears in ``user``.
+        candidate_texts: Each candidate's line, in the order numbered from 1.
+    """
+
+    system: str
+    user: str
+    schema: dict[str, Any]
+    record_text: str
+    candidate_texts: tuple[str, ...]
+
+
+def build_request(
+    settings: AdjudicatorSettings, record: Row, options: list[tuple[str, Row]]
+) -> Request:
+    """Build the request for ``record`` and its candidates without sending it."""
+    rows = [row for _, row in options]
+    ids = [str(i + 1) for i in range(len(rows))]
+    return Request(
+        system=settings.prompt,
+        user=user_message(record, rows),
+        schema=_schema(ids, list(settings.scores)),
+        record_text=_describe(record),
+        candidate_texts=tuple(_describe(row) for row in rows),
+    )
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """
+    What the model said about one record, and how the code reads it.
+
+    Attributes:
+        npi: The NPI of the candidate picked, or ``""`` for "none" or no usable answer.
+        score: The score the confidence maps to, or ``0.0`` without a pick.
+        choice: The candidate number the model gave, or ``"none"``; ``""`` if the
+            reply was unusable.
+        confidence: ``"high"``, ``"medium"`` or ``"low"``; ``""`` if unusable.
+        reason: The model's short justification; ``""`` if unusable.
+        error: Why the reply could not be used, or ``""``.
+    """
+
+    npi: str = ""
+    score: float = 0.0
+    choice: str = ""
+    confidence: str = ""
+    reason: str = ""
+    error: str = ""
+
+
+def judge(
+    client: LLMClient,
+    settings: AdjudicatorSettings,
+    record: Row,
+    options: list[tuple[str, Row]],
+) -> Verdict:
+    """
+    Ask the model about one record and read the answer the way the adjudicator does.
+
+    This is the single place a reply becomes a decision, so a page or script that wants
+    to show the model's reasons uses exactly the rules ``LLMAdjudicator`` uses. A failed
+    or malformed reply gives an empty verdict with ``error`` set; a spent request
+    budget still raises ``BudgetExceededError`` for the caller to handle.
+    """
+    ids = [str(i + 1) for i in range(len(options))]
+    scores = settings.scores
+    request = build_request(settings, record, options)
+    try:
+        answer = client.choose(request.system, request.user, request.schema)
+    except LLMError as exc:
+        return Verdict(error=str(exc))
+    choice, confidence = answer.get("choice"), answer.get("confidence")
+    if choice not in (*ids, "none") or confidence not in scores:
+        return Verdict(error="the reply did not fit the answer schema")
+    reason = str(answer.get("reason", ""))
+    if choice == "none":
+        return Verdict(
+            choice="none", confidence=str(confidence), reason=reason, error=""
+        )
+    return Verdict(
+        npi=options[ids.index(str(choice))][0],
+        score=scores[str(confidence)],
+        choice=str(choice),
+        confidence=str(confidence),
+        reason=reason,
+    )
+
+
 class LLMAdjudicator:
     """
     Wrap a matcher and send its borderline predictions to a chat model.
@@ -199,20 +296,8 @@ class LLMAdjudicator:
 
     def _ask(self, record: Row, options: list[tuple[str, Row]]) -> tuple[str, float]:
         """Return ``(npi, score)`` for the model's pick, or ``("", 0.0)`` for none."""
-        ids = [str(i + 1) for i in range(len(options))]
-        scores = self.settings.scores
-        try:
-            answer = self._client.choose(
-                self.settings.prompt,
-                user_message(record, [row for _, row in options]),
-                _schema(ids, list(scores)),
-            )
-        except LLMError:
-            return "", 0.0
-        choice, confidence = answer.get("choice"), answer.get("confidence")
-        if choice not in ids or confidence not in scores:
-            return "", 0.0
-        return options[ids.index(str(choice))][0], scores[str(confidence)]
+        verdict = judge(self._client, self.settings, record, options)
+        return verdict.npi, verdict.score
 
     def predict(self, records: pd.DataFrame) -> pd.DataFrame:
         """

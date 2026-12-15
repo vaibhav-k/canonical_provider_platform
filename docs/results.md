@@ -333,7 +333,7 @@ Zero wrong merges in 400 records gives a 95% interval of 0% to 1.0% for the wron
 
 ## Reproduce
 
-```bash
+```powershell
 npifinder                                    # headline table
 npifinder --slice quality_tier               # by source quality
 npifinder --slice case_type                  # by kind of record

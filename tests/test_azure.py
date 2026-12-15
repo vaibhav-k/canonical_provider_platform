@@ -29,7 +29,12 @@ from factories import (
 )
 
 from npifinder import cli
-from npifinder.adjudicate import LLMAdjudicator, describe_prompt
+from npifinder.adjudicate import (
+    LLMAdjudicator,
+    build_request,
+    describe_prompt,
+    judge,
+)
 from npifinder.defaults import MIN_MARGIN, THRESHOLD
 from npifinder.embedding import EmbeddingMatcher
 from npifinder.llm import (
@@ -40,7 +45,8 @@ from npifinder.llm import (
     _build_openai,  # pyright: ignore[reportPrivateUsage]
     check_deployments,
 )
-from npifinder.normalize import prepare
+from npifinder.matchers import registry_reference
+from npifinder.normalize import Row, prepare
 from npifinder.pipeline import build_matcher
 from npifinder.prompts import DEFAULT_SYSTEM_PROMPT
 from npifinder.settings import (
@@ -444,3 +450,84 @@ def test_token_limit_and_batch_size_are_used() -> None:
     client.embed(["a", "bb", "ccc"])
     assert sdk.requests[0]["max_completion_tokens"] == 500
     assert [len(b) for b in sdk.embed_inputs] == [2, 1]
+
+
+# --- one judgement, with the model's reasons --------------------------------------
+
+
+def _options() -> list[tuple[str, Row]]:
+    """The two Patels of ``registry()`` as numbered options, Sr first."""
+    rows = prepare(registry_reference(registry()))
+    return [(row["npi"], row) for row in rows[:2]]
+
+
+def _target() -> Row:
+    return prepare(record())[0]
+
+
+def test_judge_returns_the_pick_with_the_models_confidence_and_reason() -> None:
+    options = _options()
+    verdict = judge(
+        StubClient("2", "medium"), AdjudicatorSettings(), _target(), options
+    )
+    assert verdict.npi == options[1][0]
+    assert verdict.score == AdjudicatorSettings().score_medium
+    assert (verdict.choice, verdict.confidence, verdict.reason) == ("2", "medium", "x")
+    assert verdict.error == ""
+
+
+def test_judge_none_names_nobody_and_scores_zero_but_keeps_the_reasons() -> None:
+    verdict = judge(
+        StubClient("none", "high"), AdjudicatorSettings(), _target(), _options()
+    )
+    assert (verdict.npi, verdict.score) == ("", 0.0)
+    assert (verdict.choice, verdict.confidence) == ("none", "high")
+    assert verdict.error == ""
+
+
+@pytest.mark.parametrize(("choice", "confidence"), [("9", "high"), ("1", "certain")])
+def test_judge_rejects_an_answer_that_does_not_fit_the_schema(
+    choice: str, confidence: str
+) -> None:
+    verdict = judge(
+        StubClient(choice, confidence), AdjudicatorSettings(), _target(), _options()
+    )
+    assert (verdict.npi, verdict.score) == ("", 0.0)
+    assert "did not fit" in verdict.error
+
+
+def test_judge_reports_an_unusable_reply_instead_of_raising() -> None:
+    stub = StubClient()
+    stub.fail = True
+    verdict = judge(stub, AdjudicatorSettings(), _target(), _options())
+    assert (verdict.npi, verdict.score, verdict.error) == ("", 0.0, "bad reply")
+
+
+def test_judge_lets_a_spent_budget_stop_the_caller() -> None:
+    with pytest.raises(BudgetExceededError):
+        judge(
+            BudgetedClient(StubClient(), 0),
+            AdjudicatorSettings(),
+            _target(),
+            _options(),
+        )
+
+
+def test_build_request_is_exactly_what_judge_sends() -> None:
+    options = _options()
+    settings = AdjudicatorSettings()
+    stub = StubClient()
+    judge(stub, settings, _target(), options)
+    request = build_request(settings, _target(), options)
+    assert [request.system] == stub.systems
+    assert [request.user] == stub.prompts
+    assert [request.schema] == stub.schemas
+
+
+def test_build_request_lists_the_fields_of_the_record_and_each_candidate() -> None:
+    request = build_request(AdjudicatorSettings(), _target(), _options())
+    assert request.record_text.startswith("name: bob patel sr")
+    assert len(request.candidate_texts) == 2
+    assert request.user.startswith(f"Record: {request.record_text}")
+    assert f"1. {request.candidate_texts[0]}" in request.user
+    assert request.schema["properties"]["choice"]["enum"] == ["1", "2", "none"]

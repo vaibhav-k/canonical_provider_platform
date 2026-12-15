@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Ccircle cx=%278%27 cy=%278%27 r=%278%27 fill=%27%235B3FA8%27/%3E%3C/svg%3E">
+<title>NPI finder with Azure OpenAI, explained</title>
+<meta name="claude:search" content="An interactive walkthrough of how the NPI finder uses Azure OpenAI: which provider records are sent to the AI, exactly what the AI is shown and may answer, how its answer becomes a decision, and an optional search by meaning with embeddings. Runs as a preview from saved data, or live against Azure through a local server.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Same visual language as the rules explainer: cool paper and ink, one teal accent.
+   Green, amber and red only mean accepted, held and wrong. Violet marks "the AI's part". */
+:root{
+  --bg:#F3F6F7; --surface:#FFFFFF; --surface2:#EAF0F2; --ink:#12232B; --muted:#4F626C; --line:#D3DDE2;
+  --accent:#0B6E75; --accent-ink:#FFFFFF; --accent-soft:#D9EEEF;
+  --ai:#5B3FA8; --ai-bg:#ECE6F8;
+  --good:#17703F; --good-bg:#DDF1E5; --warn:#92520A; --warn-bg:#FBEBCF; --bad:#A52D22; --bad-bg:#F9DDDA;
+  --font-display:"Bricolage Grotesque","Segoe UI",system-ui,sans-serif;
+  --font-body:"Instrument Sans","Segoe UI",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  --radius:10px;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0E181D; --surface:#15232A; --surface2:#1C2E36; --ink:#E6EEF1; --muted:#9DB0B9; --line:#2B414B;
+  --accent:#4FC3CB; --accent-ink:#06262A; --accent-soft:#17383D;
+  --ai:#B9A4F2; --ai-bg:#2A2150;
+  --good:#5ED08F; --good-bg:#15351F; --warn:#F1B25B; --warn-bg:#3A2A10; --bad:#FF8E82; --bad-bg:#40191A; color-scheme:dark;}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.6 var(--font-body);-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:var(--font-display);line-height:1.15;text-wrap:balance;margin:0}
+h1{font-size:clamp(2rem,4.5vw,3rem);font-weight:700;letter-spacing:-.01em}
+h2{font-size:clamp(1.5rem,3vw,2rem);font-weight:700}
+h3{font-size:1.15rem;font-weight:700}
+p{margin:0 0 .8em}
+a{color:var(--accent)}
+code,.mono{font-family:var(--font-mono);font-size:.88em}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px}
+button,select,input{font:inherit;color:inherit}
+.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
+section{padding:44px 0}
+.eyebrow{font:600 .78rem/1 var(--font-body);letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
+.lead{font-size:1.15rem;color:var(--muted);max-width:62ch}
+.muted{color:var(--muted)}
+.small{font-size:.9rem}
+.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;gap:16px;align-items:center;justify-content:space-between;min-height:52px;flex-wrap:wrap}
+.brand{font:700 1rem var(--font-display);color:var(--ink);text-decoration:none}
+.top nav{display:flex;gap:2px;flex-wrap:wrap}
+.top nav a{padding:6px 10px;border-radius:6px;text-decoration:none;color:var(--muted);font-weight:500;font-size:.92rem}
+.top nav a:hover{background:var(--surface2);color:var(--ink)}
+@media (max-width:640px){.top{position:static}}
+/* status banner */
+.banner{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;background:var(--surface);margin-top:22px}
+.dot{flex:none;width:12px;height:12px;border-radius:50%;margin-top:7px;background:var(--warn)}
+.banner.live .dot{background:var(--good)}
+.banner.off .dot{background:var(--bad)}
+.banner b{display:block}
+/* cards */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media (max-width:760px){.grid3{grid-template-columns:1fr}}
+.stat{font:700 2.2rem/1 var(--font-display)}
+.stat.ai{color:var(--ai)}
+.tag{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.78rem;font-weight:600;background:var(--surface2);color:var(--muted)}
+.tag.good{background:var(--good-bg);color:var(--good)}
+.tag.warn{background:var(--warn-bg);color:var(--warn)}
+.tag.bad{background:var(--bad-bg);color:var(--bad)}
+.tag.ai{background:var(--ai-bg);color:var(--ai)}
+/* funnel */
+.funnel{display:grid;gap:8px;margin:18px 0 6px}
+.frow{display:grid;grid-template-columns:minmax(150px,230px) 1fr 64px;gap:12px;align-items:center}
+.fbar{height:22px;border-radius:6px;background:var(--surface2);overflow:hidden}
+.fbar i{display:block;height:100%;background:var(--accent);border-radius:6px}
+.fbar i.ai{background:var(--ai)}
+.fbar i.warn{background:var(--warn)}
+.fnum{font:600 .95rem var(--font-mono);text-align:right}
+@media (max-width:560px){.frow{grid-template-columns:1fr 54px}.frow .fbar{grid-column:1/-1;order:3}}
+/* picker */
+.picker{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0}
+.picker select{min-width:260px;max-width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.btn{border:1px solid var(--line);background:var(--surface);padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:500}
+.btn:hover{background:var(--surface2)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ai{background:var(--ai);color:#fff;border-color:var(--ai)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+/* steps */
+.steps{display:grid;gap:16px}
+.step{display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px}
+@media (max-width:560px){.step{grid-template-columns:34px minmax(0,1fr);gap:10px}.num{width:30px;height:30px}}
+.mono,.kv b{overflow-wrap:anywhere}
+.num{width:36px;height:36px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font:700 1rem var(--font-display);margin-top:2px}
+.step.ai .num{background:var(--ai);color:#fff}
+.step h3{margin-bottom:4px}
+.step .say{color:var(--muted);margin-bottom:12px;max-width:68ch}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.box + .box{margin-top:10px}
+pre.msg{margin:0;white-space:pre-wrap;word-break:break-word;font:400 .86rem/1.55 var(--font-mono);background:var(--surface2);border-radius:8px;padding:12px 14px;border:1px solid var(--line)}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kv div{background:var(--surface2);border-radius:8px;padding:10px 12px}
+.kv small{display:block;color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.05em}
+.kv b{font:600 1.15rem var(--font-mono)}
+.cands{display:grid;gap:8px}
+.cand{display:grid;grid-template-columns:34px 1fr auto;gap:10px;align-items:start;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.cand.truth{border-color:var(--good);background:var(--good-bg)}
+.cand .n{font:700 1.1rem var(--font-display);color:var(--ai)}
+.cand .t{font:400 .84rem/1.5 var(--font-mono);word-break:break-word}
+.cand .s{font:600 .85rem var(--font-mono);text-align:right;white-space:nowrap}
+.cand .npi{display:block;color:var(--muted);font-size:.78rem;margin-top:2px}
+details{margin-top:10px}
+summary{cursor:pointer;font-weight:600;color:var(--accent)}
+.bar{position:relative;height:26px;background:var(--surface2);border-radius:6px;margin:8px 0 4px}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--ai)}
+.bar u{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink);text-decoration:none}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:.85rem;color:var(--muted)}
+.map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:10px 0}
+@media (max-width:560px){.map{grid-template-columns:1fr}}
+.map > div{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--surface)}
+.map > div.on{border-color:var(--ai);background:var(--ai-bg)}
+.map b{font:700 1.3rem var(--font-display)}
+.verdict{border:2px solid var(--ai);border-radius:var(--radius);padding:14px 16px;background:var(--ai-bg)}
+.verdict q{display:block;font-style:italic;margin-top:6px;quotes:none}
+.result{border-radius:var(--radius);padding:14px 16px;font-weight:500}
+.result.good{background:var(--good-bg);color:var(--good)}
+.result.warn{background:var(--warn-bg);color:var(--warn)}
+.result.bad{background:var(--bad-bg);color:var(--bad)}
+.notice{border-left:4px solid var(--warn);background:var(--warn-bg);padding:10px 14px;border-radius:0 8px 8px 0;margin:10px 0}
+form.own{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+form.own label{font-size:.82rem;color:var(--muted);display:grid;gap:3px}
+form.own input{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:.78rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.tablewrap{overflow-x:auto}
+.cmd{font:400 .88rem/1.6 var(--font-mono);background:var(--surface2);border:1px solid var(--line);border-radius:8px;padding:12px 14px;white-space:pre-wrap;overflow-x:auto}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:760px){.two{grid-template-columns:1fr}}
+ul.tight{margin:.3em 0 .8em;padding-left:1.2em}
+ul.tight li{margin:.25em 0}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="#top">NPI finder + Azure OpenAI</a>
+  <nav aria-label="Sections">
+    <a href="#where">Where the AI fits</a><a href="#try">Try it</a><a href="#meaning">Search by meaning</a><a href="#safe">Safeguards</a><a href="#run">Run it live</a>
+  </nav>
+</div></header>
+
+<main id="top">
+<section style="padding-top:36px"><div class="wrap">
+  <div class="eyebrow">The AI part of the app</div>
+  <h1>How the app asks an AI to settle the hard cases</h1>
+  <p class="lead">The app first tries to find each provider's missing ID number (NPI) with plain rules. When the rules can see a likely provider but are not sure enough to commit, it can ask an Azure OpenAI model to look at the record and a short list of candidates, and say which one, if any, is the same person.</p>
+  <div id="banner" class="banner" role="status"><span class="dot"></span><div><b>Checking for a live connection…</b><span class="muted">One moment.</span></div></div>
+</div></section>
+
+<section id="where" style="background:var(--surface2)"><div class="wrap">
+  <div class="eyebrow">Where the AI fits</div>
+  <h2>The rules go first. The AI only sees what is left.</h2>
+  <p class="lead">Of the 300 practice records with a missing ID, the rules accept nearly all of them with confidence. The AI is never asked about those. It is only sent the few the rules would hold back.</p>
+  <div class="funnel" id="funnel" aria-label="How many records reach each stage"></div>
+  <div class="grid3" style="margin-top:20px">
+    <div class="card"><div class="stat" id="stA">–</div><div class="muted small">records the rules answered on their own</div></div>
+    <div class="card"><div class="stat ai" id="stB">–</div><div class="muted small">records the rules held back and would send to the AI</div></div>
+    <div class="card"><div class="stat" id="stC">–</div><div class="muted small" id="stCt">of those, how many have the right provider on the shortlist</div></div>
+  </div>
+  <p class="muted small" style="margin-top:14px">Two separate ways the app can use Azure OpenAI: a <b>judge</b> (a chat model, steps 1–6 below, only on held-back records) and a <b>search by meaning</b> (an embeddings model, last section, which finds look-alike providers without needing matching spellings). Both are optional and off by default.</p>
+</div></section>
+
+<section id="try"><div class="wrap">
+  <div class="eyebrow">Try it</div>
+  <h2>Follow one held-back record through the AI step</h2>
+  <p class="lead">Pick a record the rules could not settle. Each step shows exactly what the app does, in order.</p>
+  <div class="picker">
+    <button class="btn" id="prev" aria-label="Previous record">← Previous</button>
+    <select id="pick" aria-label="Choose a record"></select>
+    <button class="btn" id="next" aria-label="Next record">Next →</button>
+    <button class="btn" id="ownBtn">Write my own record</button>
+  </div>
+  <div id="ownWrap" class="box hidden">
+    <b>Write a record</b> <span class="muted small">(needs the live demo; the app compares it with the same registry)</span>
+    <form class="own" id="ownForm"></form>
+    <button class="btn primary" id="ownGo">Review this record</button>
+  </div>
+  <div id="steps" class="steps"></div>
+</div></section>
+
+<section id="batch" style="background:var(--surface2)"><div class="wrap">
+  <div class="eyebrow">All held-back records</div>
+  <h2>What the AI changes across the whole set</h2>
+  <div id="batchBody"></div>
+</div></section>
+
+<section id="meaning"><div class="wrap">
+  <div class="eyebrow">The second approach</div>
+  <h2>Search by meaning, without a judge</h2>
+  <p class="lead">Instead of asking a chat model to decide, this approach turns every provider into a list of numbers (an <b>embedding</b>) so that similar-looking records end up close together, then finds the closest ones. It needs no matching spelling and no shortlist rules, but its closeness score is not comparable to the rules' match strength, and it cannot tell a father from a son who share everything else.</p>
+  <div id="meaningBody"></div>
+</div></section>
+
+<section id="safe" style="background:var(--surface2)"><div class="wrap">
+  <div class="eyebrow">Safeguards</div>
+  <h2>What stops the AI from doing damage</h2>
+  <div class="two">
+    <div class="card"><h3>Fenced in</h3><ul class="tight">
+      <li>It can only pick one of the shortlisted providers, or <b>none</b>. The answer format is enforced, so it cannot invent an ID number.</li>
+      <li>It is never asked about records the rules already accepted, and the rules' answers are never overwritten.</li>
+      <li>Its confidence becomes a score, and the same confidence bar the rules face decides what is accepted. By default only <b>high</b> confidence passes.</li>
+      <li>If a reply is missing, cut off or does not fit the format, the record is simply left unanswered.</li>
+    </ul></div>
+    <div class="card"><h3>Cost and privacy</h3><ul class="tight">
+      <li>A counter caps the number of requests per run (<code>NPIFINDER_MAX_LLM_CALLS</code>, 2,000 by default). When it runs out, the rest keep the rules' answer.</li>
+      <li>The record's name, street, ZIP, phone and specialty are sent to your Azure OpenAI resource. Check that this is allowed for your real data.</li>
+      <li>Signing in uses your Microsoft account (<code>az login</code>) by default. An API key, if you use one, stays in your <code>.env</code> file on your computer and is never sent to this page.</li>
+      <li>Nothing here is tested on real patient or provider data. All of it is invented.</li>
+    </ul></div>
+  </div>
+</div></section>
+
+<section id="run"><div class="wrap">
+  <div class="eyebrow">Run it live</div>
+  <h2>To see real AI answers, run the demo on your computer</h2>
+  <p class="lead">A web page cannot safely hold an API key or call Azure from here, so the live version is a small program on your own computer. It uses the app's real code and your own Azure sign-in, and opens this same page.</p>
+  <div class="cmd">pip install -e ".[azure]"
+copy .env.example .env        # then fill in your endpoint and deployment names
+az login                      # or put AZURE_OPENAI_API_KEY in .env
+npifinder --check-azure       # one small test call to each deployment
+npifinder-demo                # opens this page, now connected</div>
+  <p class="muted small" style="margin-top:12px">In preview mode, which is what you see without that, every request on this page is the real one the app would send; only the AI's replies are missing, and nothing is made up in their place.</p>
+</div></section>
+</main>
+
+<script src="snapshot.js"></script>
+<script>
+"use strict";
+/* ---------- tiny helpers (all text goes in with textContent, never as HTML) ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return el;
+}
+const pct = (x) => (x * 100).toFixed(0) + "%";
+const CASES = {standard: "ordinary", group_practice: "same practice, different doctor", family_same_address: "family at the same address",
+  same_name_diff_person: "same name, different person", moved: "provider moved", name_change: "changed their name", "": "your own record"};
+const SNAP = window.AZURE_DEMO_SNAPSHOT || null;
+
+/* ---------- data access: live server if there is one, otherwise the saved preview ---------- */
+const S = {live: false, status: null, records: [], id: null, review: null, custom: null, asking: false, batch: null, meaning: null};
+
+async function api(path, body) {
+  const opt = body ? {method: "POST", headers: {"Content-Type": "application/json", "X-NPI-Demo": "1"}, body: JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+async function detect() {
+  try {
+    if (location.protocol === "file:") throw new Error("opened as a file");
+    const st = await api("/api/status");
+    if (typeof st.connected !== "boolean") throw new Error("not the demo server");
+    S.live = true; S.status = st; S.records = await api("/api/records");
+  } catch (e) {
+    S.live = false;
+    if (SNAP) { S.status = SNAP.status; S.records = SNAP.records; }
+  }
+}
+function previewReview(id) {
+  const r = JSON.parse(JSON.stringify(SNAP.reviews[id]));
+  if (r.request) r.request.system = SNAP.system;
+  return r;
+}
+async function getReview(id) { return S.live ? api("/api/review?record=" + encodeURIComponent(id)) : previewReview(id); }
+const connected = () => S.live && S.status && S.status.connected;
+
+/* ---------- banner ---------- */
+function paintBanner() {
+  const b = $("#banner"), st = S.status;
+  b.className = "banner";
+  b.replaceChildren(h("span", {class: "dot"}));
+  let title, text;
+  if (S.live && st.connected) {
+    b.classList.add("live");
+    title = "Live: connected to Azure OpenAI";
+    text = `Chat deployment “${st.azure.chat_deployment}”, embeddings deployment “${st.azure.embedding_deployment}”, signed in with ${st.azure.auth}. Request budget: ${st.budget.used} of ${st.budget.max} used. Real answers appear when you press the buttons.`;
+  } else if (S.live) {
+    b.classList.add("off");
+    title = "Running on your computer, but not connected to Azure OpenAI";
+    text = `${st.problem || "No settings found."} The requests below are still the real ones; the AI's answers are missing until the connection works.`;
+  } else {
+    title = "Preview mode: saved data, no live AI";
+    text = "Every request you see is the exact one the app would send for that record. The AI's replies appear only in the live version, which runs on your computer (see “Run it live” below). Nothing here is made up in place of a reply.";
+  }
+  b.append(h("div", {}, h("b", {}, title), h("span", {class: "muted"}, text)));
+}
+
+/* ---------- funnel and numbers ---------- */
+function paintFunnel() {
+  const rs = S.records, n = rs.length;
+  const acc = rs.filter(r => r.status === "accepted"), bl = rs.filter(r => r.status === "borderline"), held = rs.filter(r => r.status === "held");
+  const right = acc.filter(r => r.base_correct).length;
+  $("#stA").textContent = acc.length; $("#stB").textContent = bl.length;
+  const f = $("#funnel"); f.replaceChildren();
+  const row = (label, v, cls) => f.append(h("div", {class: "frow"}, h("span", {}, label), h("div", {class: "fbar"}, h("i", {class: cls || "", style: `width:${Math.max(1.5, 100 * v / n)}%`})), h("span", {class: "fnum"}, v)));
+  row("All records with a missing ID", n);
+  row("Rules answered on their own", acc.length);
+  row("Held back, sent to the AI", bl.length, "ai");
+  if (held.length) row("No plausible provider, not sent", held.length, "warn");
+  const note = h("p", {class: "muted small"}, `The rules' ${acc.length} answers: ${right} were the right provider${right === acc.length ? " (none wrong)" : ""}.`);
+  f.append(note);
+  if (SNAP) {
+    const ok = bl.filter(r => SNAP.reviews[r.id].candidates.some(c => c.npi === SNAP.reviews[r.id].answer.true_npi)).length;
+    $("#stC").textContent = `${ok} of ${bl.length}`;
+  } else { $("#stC").textContent = "–"; $("#stCt").textContent = "(shown in the saved preview only)"; }
+}
+
+/* ---------- picker ---------- */
+function paintPicker() {
+  const sel = $("#pick"); sel.replaceChildren();
+  const group = (label, list) => {
+    if (!list.length) return;
+    const g = h("optgroup", {label});
+    for (const r of list) g.append(h("option", {value: r.id}, `${r.id} · ${r.text} · ${CASES[r.case_type] || r.case_type}`));
+    sel.append(g);
+  };
+  group("Held back by the rules (the AI is asked)", S.records.filter(r => r.status === "borderline"));
+  group("Rules were not sure enough to name anyone", S.records.filter(r => r.status === "held"));
+  group("Rules answered on their own (the AI is not asked)", S.records.filter(r => r.status === "accepted"));
+  sel.value = S.id;
+}
+async function choose(id) {
+  S.id = id; S.custom = null; S.asking = false; S.meaning = null;
+  $("#pick").value = id;
+  S.review = await getReview(id);
+  paintSteps(); paintMeaning();
+}
+function step(stepNo, title, say, body, ai) {
+  return h("div", {class: "step" + (ai ? " ai" : "")}, h("div", {class: "num"}, stepNo), h("div", {}, h("h3", {}, title), h("p", {class: "say"}, say), body));
+}
+const kv = (pairs) => h("div", {class: "kv"}, pairs.map(([k, v]) => h("div", {}, h("small", {}, k), h("b", {}, v))));
+
+/* ---------- the six steps ---------- */
+function paintSteps() {
+  const r = S.review, root = $("#steps"); root.replaceChildren();
+  if (!r) return;
+  const b = r.base, st = S.status;
+  const statusTag = b.status === "accepted" ? h("span", {class: "tag good"}, "rules accepted it") : b.status === "borderline" ? h("span", {class: "tag ai"}, "held back, goes to the AI") : h("span", {class: "tag warn"}, "no plausible provider");
+  // 1
+  root.append(step(1, "The record, and what the rules said",
+    "The app has already tried to find this provider's ID with the rules (spelling-tolerant comparison of name, street, phone and specialty). This is where that stopped.",
+    h("div", {}, h("div", {class: "box"}, h("div", {class: "muted small"}, "The record with the missing ID"), h("div", {class: "mono", style: "margin-top:4px"}, r.record.text), h("div", {style: "margin-top:10px"}, statusTag)),
+      kv([["Match strength", b.score.toFixed(2)], ["Lead over next candidate", b.margin.toFixed(2)], ["Confidence bar", st.threshold.toFixed(2)], ["Lead needed", st.min_margin.toFixed(2)]]),
+      h("p", {style: "margin-top:10px"}, r.why))));
+  // 2
+  const cl = r.candidates.length ? h("div", {class: "cands"}, r.candidates.map(c => h("div", {class: "cand" + (S.reveal && r.answer && c.npi === r.answer.true_npi ? " truth" : "")},
+    h("div", {class: "n"}, c.number), h("div", {class: "t"}, c.text, h("span", {class: "npi"}, "NPI " + c.npi)), h("div", {class: "s"}, c.score.toFixed(2))))) : h("p", {class: "muted"}, "There are no candidates at all, so there is nothing to send.");
+  root.append(step(2, "Who is on the shortlist",
+    `The app collects the ${st.settings.candidates} best-matching different providers from the clean registry and from other records that already have an ID. The AI can choose only among these, so it can never name a provider the rules did not already find. Numbers on the right are the rules' match strength.`,
+    cl));
+  // 3
+  if (r.request) {
+    const prompt = h("pre", {class: "msg"}, r.request.system);
+    root.append(step(3, "What the AI is shown",
+      "Two pieces of text are sent: the standing instructions, and one short message with the record and the numbered shortlist. Nothing else (no other records, no history). This is the exact text.",
+      h("div", {},
+        h("div", {class: "box"}, h("div", {class: "muted small"}, "Message about this record"), h("pre", {class: "msg", style: "margin-top:6px"}, r.request.user)),
+        h("details", {}, h("summary", {}, "The standing instructions, in short and in full"),
+          h("ul", {class: "tight"},
+            h("li", {}, "Say “none” unless the evidence clearly points to one candidate. Two equally good candidates means none."),
+            h("li", {}, "The right provider may not be on the list, so the closest one is not automatically right."),
+            h("li", {}, "A different Jr/Sr, middle name or specialty means a different person, even at the same address."),
+            h("li", {}, "A shared address or phone alone is not enough, since relatives and colleagues share them."),
+            h("li", {}, "Changed surname or moved office: accept only when first name and specialty agree and something else backs it up."),
+            h("li", {}, "Rate your own confidence honestly: high, medium or low.")),
+          prompt))));
+  } else {
+    root.append(step(3, "What the AI is shown", "With no candidates, no request is made.", h("p", {class: "muted"}, "Nothing is sent.")));
+  }
+  // 4
+  const sc = st.settings.scores;
+  root.append(step(4, "What the AI is allowed to answer",
+    "The answer must fit a fixed form, enforced by Azure itself. That is what keeps it from rambling or making things up.",
+    h("div", {class: "box"}, h("ul", {class: "tight"},
+      h("li", {}, h("b", {}, "choice"), ": ", r.candidates.length ? `one of ${r.candidates.map(c => c.number).join(", ")}, or none` : "none"),
+      h("li", {}, h("b", {}, "confidence"), ": high, medium or low"),
+      h("li", {}, h("b", {}, "reason"), ": one sentence, kept for review, never used to decide")),
+      h("div", {class: "map"}, ["high", "medium", "low"].map(k => h("div", {}, h("small", {class: "muted"}, k + " confidence becomes"), h("div", {}, h("b", {}, sc[k].toFixed(2)), h("span", {class: "muted small"}, sc[k] >= st.threshold ? "  passes the bar" : "  below the bar")))))),
+    true));
+  // 5
+  const ask = h("div", {}, askBlock(r));
+  root.append(step(5, "The AI's answer", "This is the one step that spends a request and sends the record to Azure OpenAI.", ask, true));
+  // 6
+  root.append(step(6, "How the answer becomes a decision", "The AI's confidence is turned into a score, with a full lead of 1.00 if it picked someone. The same confidence bar the rules face then decides.", decisionBlock(r)));
+}
+
+function askBlock(r) {
+  const out = h("div", {id: "askOut"});
+  if (!r.borderline) {
+    out.append(h("div", {class: "notice"}, r.base.status === "accepted" ? "The rules already accepted this record, so the app would not ask the AI about it." : "The rules found no plausible provider, so the app would not ask the AI about it."));
+    return out;
+  }
+  if (r.verdict) { out.append(verdictCard(r)); return out; }
+  const can = connected() && !S.asking;
+  const btn = h("button", {class: "btn ai", disabled: !can || null, onclick: doAsk}, S.asking ? "Asking…" : "Ask the AI about this record");
+  out.append(btn);
+  if (r.skipped) out.append(h("div", {class: "notice"}, r.skipped));
+  if (!connected()) out.append(h("div", {class: "notice"}, S.live ? "Not connected to Azure OpenAI yet: " + (S.status.problem || "no settings found") + "." : "Preview mode: no live AI here. The request above is exactly what would be sent. Run the demo on your computer to see the reply."));
+  else out.append(h("p", {class: "muted small", style: "margin-top:8px"}, `Uses 1 request of your budget (${S.status.budget.used} of ${S.status.budget.max} used) and sends this record to your Azure resource.`));
+  return out;
+}
+function verdictCard(r) {
+  const v = r.verdict;
+  if (v.error) return h("div", {class: "notice"}, "The AI's reply could not be used (" + v.error + "), so the app leaves this record unanswered.");
+  const pick = v.choice === "none" ? "none of them" : "candidate " + v.choice;
+  return h("div", {class: "verdict"}, h("div", {}, h("b", {}, "The AI picked " + pick), h("span", {class: "tag ai", style: "margin-left:8px"}, v.confidence + " confidence")), h("q", {}, "“" + v.reason + "”"), h("div", {class: "muted small", style: "margin-top:6px"}, "A real reply from your Azure deployment."));
+}
+async function doAsk() {
+  S.asking = true; paintSteps();
+  try {
+    const body = S.custom ? {fields: S.custom, ask: true} : {record: S.id, ask: true};
+    S.review = await api("/api/review", body);
+  } catch (e) { S.review.skipped = "The request failed: " + e.message; }
+  S.asking = false; await refreshStatus(); paintSteps();
+}
+async function refreshStatus() {
+  if (!S.live) return;
+  S.status = await api("/api/status"); paintBanner();
+  if (!S.batch || !S.batch.running) paintBatch();   // keep the "requests left" line current
+}
+
+function decisionBlock(r) {
+  const st = S.status, f = r.final, asked = !!r.verdict;
+  const wrap = h("div", {});
+  const score = asked ? f.score : r.base.score;
+  const bar = h("div", {}, h("div", {class: "bar"}, h("i", {style: `width:${Math.min(100, score * 100)}%`}), h("u", {style: `left:${st.threshold * 100}%`, title: "confidence bar"})),
+    h("div", {class: "legend"}, h("span", {}, (asked ? "AI score " : "Rules' match strength ") + score.toFixed(2)), h("span", {}, "Bar at " + st.threshold.toFixed(2) + " (black line)")));
+  wrap.append(bar);
+  let cls, msg;
+  if (f.accepted) { cls = "good"; msg = asked ? `The AI's pick is accepted: NPI ${f.npi}.` : `Accepted by the rules: NPI ${f.npi}.`; }
+  else if (asked && f.npi) { cls = "warn"; msg = `The AI leaned towards NPI ${f.npi} but not confidently enough (score ${f.score.toFixed(2)} is below ${st.threshold.toFixed(2)}), so the record is left for a person to review.`; }
+  else if (asked) { cls = "warn"; msg = "The AI said none, so the record is left blank for a person to review. Leaving it blank is the safe outcome."; }
+  else if (r.borderline) { cls = "warn"; msg = "Not decided yet. Until the AI answers, the record stays blank."; }
+  else { cls = "warn"; msg = "Left blank for a person to review."; }
+  wrap.append(h("div", {class: "result " + cls, style: "margin-top:10px"}, msg));
+  if (r.answer) {
+    const key = h("div", {style: "margin-top:12px"});
+    if (!S.reveal) key.append(h("button", {class: "btn", onclick: () => { S.reveal = true; paintSteps(); }}, "Reveal the answer key"));
+    else {
+      const a = r.answer, truth = a.true_npi;
+      const verdict = f.accepted ? (f.npi === truth ? h("span", {class: "tag good"}, "correct") : h("span", {class: "tag bad"}, "wrong")) : null;
+      const onList = r.candidates.some(c => c.npi === truth);
+      key.append(h("div", {class: "box"}, h("div", {}, "True NPI: ", h("b", {class: "mono"}, truth), "  ", verdict),
+        h("div", {class: "muted small", style: "margin-top:4px"}, `Kind of case: ${CASES[a.case_type] || a.case_type}. The true provider ${onList ? "is" : "is not"} on the shortlist.`)));
+    }
+    wrap.append(key);
+  }
+  return wrap;
+}
+
+/* ---------- your own record (live only) ---------- */
+const FIELDS = [["first_name", "First name"], ["last_name", "Last name"], ["suffix", "Jr / Sr"], ["specialty", "Specialty"], ["address", "Street"], ["city", "City"], ["state", "State"], ["zip", "ZIP"], ["phone", "Phone"]];
+function paintOwn() {
+  const f = $("#ownForm"); f.replaceChildren();
+  for (const [k, label] of FIELDS) f.append(h("label", {}, label, h("input", {name: k, autocomplete: "off"})));
+  $("#ownGo").disabled = !S.live;
+  $("#ownBtn").onclick = () => { $("#ownWrap").classList.toggle("hidden"); };
+  $("#ownGo").onclick = async () => {
+    const fields = Object.fromEntries(new FormData(f).entries());
+    try { S.review = await api("/api/review", {fields}); S.custom = fields; S.id = null; S.reveal = false; S.meaning = null; paintSteps(); paintMeaning(); $("#steps").scrollIntoView({behavior: "smooth"}); }
+    catch (e) { $("#steps").replaceChildren(h("div", {class: "notice"}, "Could not review that record: " + e.message)); }
+  };
+  if (!S.live) f.append(h("p", {class: "muted small"}, "Available in the live version only."));
+}
+
+/* ---------- all held-back records ---------- */
+function paintBatch() {
+  const body = $("#batchBody"); body.replaceChildren();
+  const bl = S.records.filter(r => r.status === "borderline");
+  const b = S.batch;
+  body.append(h("p", {class: "lead"}, `The rules held back ${bl.length} records. Without the AI, every one of them stays blank and goes to a person.`));
+  if (!b) {
+    if (connected()) {
+      const need = bl.length, left = S.status.budget.max - S.status.budget.used;
+      body.append(h("button", {class: "btn ai", disabled: need > left || null, onclick: runBatch}, `Ask the AI about all ${need} held-back records`),
+        h("p", {class: "muted small", style: "margin-top:8px"}, `Uses ${need} requests (${left} left in your budget) and sends these ${need} synthetic records to your Azure resource.`));
+    } else body.append(h("div", {class: "notice"}, "The summary of what the AI actually did appears here in the live version. In preview mode there are no AI answers to summarise, so none are shown."));
+  } else if (b.running) {
+    body.append(h("p", {}, `Asking… ${b.rows.length} of ${bl.length} done.`));
+  } else {
+    const good = b.rows.filter(x => x.ok === "right").length, wrong = b.rows.filter(x => x.ok === "wrong").length, blank = b.rows.length - good - wrong;
+    body.append(kvGrid([["Accepted and right", good], ["Accepted and wrong", wrong], ["Left for a person", blank]]));
+    body.append(h("p", {class: "muted small", style: "margin:10px 0"}, "Compare: with the rules alone all " + bl.length + " were left for a person. Wrong answers are the number that matters most; the project target is under 0.5%."));
+    const tb = h("table", {}, h("thead", {}, h("tr", {}, ["Record", "Kind of case", "AI said", "Confidence", "Result"].map(x => h("th", {}, x)))),
+      h("tbody", {}, b.rows.map(x => h("tr", {}, h("td", {}, x.id), h("td", {}, x.kind), h("td", {}, x.pick), h("td", {}, x.conf), h("td", {}, h("span", {class: "tag " + (x.ok === "right" ? "good" : x.ok === "wrong" ? "bad" : "warn")}, x.label))))));
+    body.append(h("div", {class: "tablewrap"}, tb));
+  }
+}
+const kvGrid = (p) => h("div", {class: "grid3"}, p.map(([k, v]) => h("div", {class: "card"}, h("div", {class: "stat"}, v), h("div", {class: "muted small"}, k))));
+async function runBatch() {
+  const bl = S.records.filter(r => r.status === "borderline");
+  S.batch = {running: true, rows: []}; paintBatch();
+  for (const rec of bl) {
+    let rv;
+    try { rv = await api("/api/review", {record: rec.id, ask: true}); } catch (e) { break; }
+    const v = rv.verdict, f = rv.final;
+    let ok = "blank", label = "left for a person";
+    if (f.accepted) { ok = f.npi === rv.answer.true_npi ? "right" : "wrong"; label = ok === "right" ? "right" : "wrong"; }
+    S.batch.rows.push({id: rec.id, kind: CASES[rec.case_type] || rec.case_type, pick: v ? (v.error ? "(unusable reply)" : v.choice === "none" ? "none" : "candidate " + v.choice) : "–", conf: v && v.confidence || "–", ok, label});
+    paintBatch();
+  }
+  S.batch.running = false; await refreshStatus(); paintBatch();
+}
+
+/* ---------- search by meaning ---------- */
+function paintMeaning() {
+  const body = $("#meaningBody"); body.replaceChildren();
+  const m = S.meaning, r = S.review;
+  if (!r) return;
+  const q = r.record.text;
+  body.append(h("div", {class: "box"}, h("div", {class: "muted small"}, "For the record selected above, the text that would be turned into numbers is the record's name, street, ZIP, state, phone and specialty on one line. Every provider in the registry is turned into numbers the same way, once."),
+    h("div", {class: "mono", style: "margin-top:6px"}, m ? m.query_text : q)));
+  if (m && m.candidates && m.candidates.length) {
+    body.append(h("p", {style: "margin-top:12px"}, `The ${m.candidates.length} closest providers, out of ${m.reference_rows} compared (1.00 would be identical):`),
+      h("div", {class: "cands"}, m.candidates.map((c, i) => h("div", {class: "cand" + (S.reveal && m.answer && c.npi === m.answer.true_npi ? " truth" : "")},
+        h("div", {class: "n"}, i + 1), h("div", {class: "t"}, c.text, h("span", {class: "npi"}, "NPI " + c.npi)), h("div", {class: "s"}, c.similarity.toFixed(3))))),
+      h("p", {class: "muted small", style: "margin-top:8px"}, "Closeness here is a different kind of number from the rules' match strength, so the two cannot be compared or mixed directly. Use “Reveal the answer key” above to see which one is the true provider."));
+  } else if (m && m.skipped) body.append(h("div", {class: "notice"}, m.skipped));
+  const can = connected();
+  const done = !!(m && m.candidates && m.candidates.length);
+  const first = !m && connected() ? "The first time, the registry and the other known records are turned into numbers: a few dozen requests, one per batch of 256 records. After that, each search costs 1." : "";
+  body.append(h("div", {style: "margin-top:12px"}, h("button", {class: "btn ai", disabled: !can || S.meaningBusy || done || null, onclick: doMeaning}, S.meaningBusy ? "Searching…" : done ? "Searched ✓ (pick another record to search again)" : "Search by meaning for this record"),
+    first && h("p", {class: "muted small", style: "margin-top:8px"}, first)));
+  if (!connected()) body.append(h("div", {class: "notice"}, S.live ? "Not connected to Azure OpenAI yet." : "Preview mode: the numbers come from the embeddings model, which only exists in the live version."));
+}
+async function doMeaning() {
+  S.meaningBusy = true; paintMeaning();
+  try { S.meaning = await api("/api/meaning", S.custom ? {fields: S.custom} : {record: S.id}); }
+  catch (e) { S.meaning = {candidates: [], skipped: "The request failed: " + e.message, query_text: S.review.record.text}; }
+  S.meaningBusy = false; await refreshStatus(); paintMeaning(); paintBatch();
+}
+
+/* ---------- start ---------- */
+(async function () {
+  await detect();
+  if (!S.records.length) { $("#banner").lastChild.textContent = "No data found: run `npifinder-demo` or put snapshot.js next to this page."; return; }
+  paintBanner(); paintFunnel(); paintPicker(); paintOwn(); paintBatch();
+  const first = (S.records.find(r => r.id === "R000091") || S.records.find(r => r.status === "borderline") || S.records[0]).id;
+  S.reveal = false;
+  $("#pick").onchange = (e) => { S.reveal = false; choose(e.target.value); };
+  const move = (d) => { const o = [...$("#pick").options], i = o.findIndex(x => x.value === $("#pick").value); const n = o[(i + d + o.length) % o.length]; S.reveal = false; choose(n.value); };
+  $("#prev").onclick = () => move(-1); $("#next").onclick = () => move(1);
+  S.id = first; await choose(first);
+})();
+</script>
+</body>
+</html>

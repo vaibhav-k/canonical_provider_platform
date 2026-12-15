@@ -30,37 +30,38 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | --- | --- |
 | `defaults.py` | Default threshold, margin, sweep grid and Azure limits shared by several modules |
 | `npi.py` | NPI check-digit validation |
-| `normalize.py` | Cleans names, addresses and phones into comparable form |
+| `normalize.py` | Cleans names, addresses and phones into comparable form: accents are folded to ASCII, suffix words become `jr`, `sr`, `ii`…, directionals become `n`, `sw`…, a house number like `12a` reads as `12`, and a phone loses any extension and a leading country code `1`, and counts as missing unless ten digits remain |
 | `scoring.py` | Rule-based pair scoring (`pair_score`, `pair_score_plus`, `rule_scorer`) |
 | `matchers.py` | Blocking index, `ReferenceMatcher`, registry and pool matchers, `EnsembleMatcher`, and `ensemble_plus` (the one place the improved rule-based recipe is built) |
 | `abstain.py` | `GuardedMatcher`: estimates whether each prediction is right, trained on degraded copies of the verified records |
 | `settings.py` | Reads every Azure OpenAI and adjudicator setting from the environment or `.env` and checks them |
 | `prompts.py` | The built-in instructions for the chat model (editable copy in `prompts/adjudicator_system.txt`) |
 | `llm.py` | The model interface (`LLMClient`), the Azure client, and the request budget |
-| `adjudicate.py` | `LLMAdjudicator`: sends borderline predictions to the chat deployment |
+| `adjudicate.py` | `LLMAdjudicator`: sends borderline predictions to the chat deployment. `build_request` builds one request without sending it, and `judge` sends it and reads the answer; the adjudicator and the demo both use them |
 | `embedding.py` | `EmbeddingMatcher`: nearest neighbour by embedding similarity, also usable as a candidate source |
 | `learned.py` | Classifier-based scorer (`LearnedScorer`) and the two ways of building training pairs |
 | `evaluate.py` | `decide` (threshold and margin), `metrics`, `threshold_sweep`, `confidence_intervals`, and the tuning split (`split_records`, `choose_operating_point`) |
 | `recall.py` | Retrieval recall: how often the true NPI is among the top candidates, against the reachable ceiling |
 | `stress.py` | Degrades the registry, pool and test records (seeded) to test against messier data |
 | `pipeline.py` | `build_matcher` (approach name to matcher) and data loading |
+| `demo.py` | The `npifinder-demo` command: a local server and page for the Azure OpenAI approaches (see [Local demo](#local-demo)) |
 | `cli.py` | The `npifinder` command |
 
 ## Setup
 
 Python 3.10 or newer. The runtime dependencies are pandas, rapidfuzz and scikit-learn (pinned in `pyproject.toml`; `requirements.txt` mirrors them).
 
-```bash
+```powershell
 python -m venv .venv && source .venv/bin/activate
 python -m pip install -e ".[dev]"
 python -m pytest
 ```
 
-The Azure OpenAI approaches need two more packages, `openai` and `azure-identity`. `.[dev]` includes them; for a run-only install use `pip install -e ".[azure]"`.
+The Azure OpenAI approaches and the local demo need two more packages, `openai` and `azure-identity`. `.[dev]` includes them; for a run-only install use `pip install -e ".[azure]"`.
 
 Checks (the `dev` extra installs all of these, including `pandas-stubs`, which pyright and mypy need to understand pandas; keep its version in step with your pandas). One command runs every gate in the order that fails fastest, and CI runs the same command:
 
-```bash
+```powershell
 python scripts/check.py          # lint, format, tests, mypy, pyright, coverage
 python scripts/check.py --fast   # lint, format and tests only
 ```
@@ -76,13 +77,15 @@ The tests need no data folder, no network and no credentials: they run on tiny h
 | `test_evaluate.py` | Sweep, operating-point choice, the tuning split |
 | `test_pipeline.py` | Building every approach by name, loading data, labelled pairs |
 | `test_cli.py` | Every command-line flag, end to end, including `--check-azure`, `--recall` and the Azure approaches against a stub |
-| `test_azure.py` | Settings, the budget, the SDK wrapper, the adjudicator, the embedding matcher |
+| `test_azure.py` | Settings, the budget, the SDK wrapper, the adjudicator (including `build_request` and `judge`), the embedding matcher |
+| `test_demo.py` | The demo's records and reviews, what it sends, the offline snapshot, startup, and the server's host, header and path checks, all against a stub |
+| `test_normalize.py` | Accent folding, missing values, suffix words, directionals, house numbers, phone extensions and non-ten-digit phones |
 | `test_abstain.py`, `test_recall.py`, `test_stress.py` | The guarded matcher, retrieval recall, degradation |
 | `test_defaults.py` | One source of truth for shared defaults; `requirements.txt` matches `pyproject.toml` |
 
 `factories.py` holds the shared tables and `StubClient`; `conftest.py` sets the `hypothesis` profile and clears the environment.
 
-```bash
+```powershell
 python -m pytest --cov                        # coverage report; fails below 95% (statements and branches)
 HYPOTHESIS_PROFILE=thorough python -m pytest tests/test_properties.py   # 2000 examples per property
 ```
@@ -97,7 +100,7 @@ Put these CSVs in `data/` (they are git-ignored; the synthetic dataset zip conta
 
 ## Run
 
-```bash
+```powershell
 npifinder                                   # all approaches, both test files
 npifinder --approaches ensemble --slice case_type --sweep   # also: --slice quality_tier
 npifinder --approaches ml-distant ml-labelled --model gbm
@@ -148,13 +151,13 @@ Two approaches call Azure OpenAI deployments. They are opt-in, and the rest of t
 3. Sign in with `az login` and leave `AZURE_OPENAI_API_KEY` blank. The identity needs the `Cognitive Services OpenAI User` role on the resource; `Contributor` alone does not grant model access. Set a key only if Entra ID is not available.
 4. Check the wiring. This makes one embedding request and one chat request and exits:
 
-   ```bash
+   ```powershell
    npifinder --check-azure
    ```
 
 5. Run the approaches on the test files. The run prints how many model requests it used, and stops asking once it reaches `NPIFINDER_MAX_LLM_CALLS` (the records not yet asked keep their base predictions):
 
-   ```bash
+   ```powershell
    npifinder --approaches ensemble-plus ensemble-llm --stress realistic --intervals
    npifinder --approaches embedding --sweep
    npifinder --recall embedding --stress realistic   # candidate recall of embedding retrieval (embeddings deployment only)
@@ -164,7 +167,7 @@ Two approaches call Azure OpenAI deployments. They are opt-in, and the rest of t
 
 `ensemble-llm` sends the chat model a system prompt, then one user message per record. See exactly what a run will send, using your `.env`, with:
 
-```bash
+```powershell
 npifinder --show-prompt
 ```
 
@@ -191,6 +194,23 @@ Bad values stop the run with one message naming every problem. `--threshold` and
 What is sent: for each adjudicated record, its normalised name, street, ZIP, state, phone and specialty, and the same fields of the candidates (three by default). For `embedding`, the same fields of every registry row and pool row with a valid NPI, once. Confirm that sending these to your Azure OpenAI resource is allowed for the data you run it on.
 
 **Results so far.** Both deployments passed `--check-azure`, and the comparison is in [docs/results.md](docs/results.md#azure-openai-approaches). On the realistic stress level, over three seeds, `ensemble-llm` with the shipped prompt answered about 1 to 1.5 points more records correctly than `ensemble-plus` at threshold 0.85 and 2 to 3 points more at 0.95, with the same wrong rate except one record in one run. The gain is small, a few records per run, and consistent in direction rather than statistically separate in any one run. On clean data `embedding` alone is below the rule ensembles. Most reasoning models reject `temperature`, so none is sent and repeat runs on the same input can differ slightly; the answer is constrained to a candidate or "none", and the budget caps the cost.
+
+### Local demo
+
+`npifinder-demo` starts a small web server on your computer and opens a page that walks through the `ensemble-llm` and `embedding` approaches for people who do not read code: which records the rules hold back, the shortlist, the exact message and instructions the model gets, its answer, and how the answer becomes a decision.
+
+```powershell
+npifinder-demo                       # serves docs/npi_finder_azure_demo at http://127.0.0.1:8765
+npifinder-demo --port 9000 --no-browser
+npifinder-demo --export-snapshot docs/npi_finder_azure_demo/snapshot.js   # rewrite the offline data and exit
+```
+
+Options: `--data-dir` (default `data`; reads `source_records.csv`, `npi_registry.csv`, `answer_key.csv` and `no_npi_test.csv`), `--env-file` (default `.env`), `--site` (the page folder), `--port` (default 8765), `--no-browser`, `--export-snapshot`.
+
+- It reads the same settings as `npifinder`, with chat and embeddings deployments both required. If they are missing or wrong it still starts, shows the real requests and says what is missing; nothing is faked in place of a model reply.
+- A model request is made only when you press a button. Each one counts against `NPIFINDER_MAX_LLM_CALLS`. The first "search by meaning" embeds every registry row and valid-NPI pool row, one request per `AZURE_OPENAI_EMBEDDING_BATCH_SIZE` texts, and keeps them for the session. The model is only asked about records the rules would hold back, as in `ensemble-llm`.
+- It listens on 127.0.0.1 only, refuses any `Host` that is not localhost, and answers the endpoints that can spend requests (`POST /api/review`, `POST /api/meaning`) only when the `X-NPI-Demo: 1` header is present. The read-only endpoints are `GET /api/status`, `GET /api/records` and `GET /api/review?record=ID`. Keys are never sent to the page.
+- Without the server, `index.html` still works as a preview from `snapshot.js` (real requests, no replies). `docs/npi_finder_explorer/index.html` is the matching explainer for the rule-based steps; it is static, so open it in a browser.
 
 ## Add your own approach
 
