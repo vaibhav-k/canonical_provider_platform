@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NPI finder explained</title>
+<meta name="claude:search" content="An interactive walkthrough of an app that recovers missing provider ID numbers (NPIs) for healthcare provider records. A reader picks an example record or types their own and steps through tidying, shortlisting, comparing, combining and deciding, with plain-language explanations and live scores. Also shows results on 300 test records with adjustable safety settings, limits, a glossary and questions and answers. Similar to a record matching or entity resolution explainer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one narrow reading column for the story, a wider working panel for the walkthrough.
+   Palette: cool paper and ink, one teal accent; green, amber and red only mean answered, held and wrong. */
+:root{
+  --bg:#F3F6F7; --surface:#FFFFFF; --surface2:#EAF0F2; --ink:#12232B; --muted:#4F626C; --line:#D3DDE2;
+  --accent:#0B6E75; --accent-ink:#FFFFFF; --accent-soft:#D9EEEF;
+  --good:#17703F; --good-bg:#DDF1E5; --warn:#92520A; --warn-bg:#FBEBCF; --bad:#A52D22; --bad-bg:#F9DDDA;
+  --font-display:"Bricolage Grotesque","Segoe UI",system-ui,sans-serif;
+  --font-body:"Instrument Sans","Segoe UI",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  --radius:10px;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0E181D; --surface:#15232A; --surface2:#1C2E36; --ink:#E6EEF1; --muted:#9DB0B9; --line:#2B414B;
+  --accent:#4FC3CB; --accent-ink:#06262A; --accent-soft:#17383D;
+  --good:#5ED08F; --good-bg:#15351F; --warn:#F1B25B; --warn-bg:#3A2A10; --bad:#FF8E82; --bad-bg:#40191A; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#0E181D; --surface:#15232A; --surface2:#1C2E36; --ink:#E6EEF1; --muted:#9DB0B9; --line:#2B414B;
+  --accent:#4FC3CB; --accent-ink:#06262A; --accent-soft:#17383D;
+  --good:#5ED08F; --good-bg:#15351F; --warn:#F1B25B; --warn-bg:#3A2A10; --bad:#FF8E82; --bad-bg:#40191A; color-scheme:dark;}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.6 var(--font-body);-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:var(--font-display);line-height:1.15;text-wrap:balance;margin:0}
+h1{font-size:clamp(2rem,4.5vw,3rem);font-weight:700;letter-spacing:-.01em}
+h2{font-size:clamp(1.5rem,3vw,2rem);font-weight:700}
+h3{font-size:1.15rem;font-weight:700}
+p{margin:0 0 .8em}
+a{color:var(--accent)}
+code,.mono{font-family:var(--font-mono);font-size:.88em}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px}
+button{font:inherit;color:inherit}
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+.narrow{max-width:720px}
+section{padding:48px 0}
+.eyebrow{font:600 .78rem/1 var(--font-body);letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
+.lead{font-size:1.15rem;color:var(--muted);max-width:62ch}
+.muted{color:var(--muted)}
+.small{font-size:.9rem}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<style>
+.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;gap:20px;align-items:center;justify-content:space-between;min-height:52px;flex-wrap:wrap}
+.brand{font:700 1rem var(--font-display);text-decoration:none;color:var(--ink)}
+.top nav{display:flex;gap:4px;flex-wrap:wrap}
+.top nav a{padding:6px 10px;border-radius:6px;text-decoration:none;color:var(--muted);font-weight:500;font-size:.92rem}
+.top nav a:hover{background:var(--surface2);color:var(--ink)}
+@media (max-width:640px){.top{position:static}html{scroll-padding-top:8px}}
+</style>
+<header class="top"><div class="wrap">
+  <a class="brand" href="#top">NPI finder explained</a>
+  <nav aria-label="Sections"><a href="#problem">The problem</a><a href="#try">Try it</a><a href="#big">Across 300 records</a><a href="#limits">Limits</a><a href="#help">Terms and questions</a></nav>
+</div></header>
+
+<style>
+.hero{padding:44px 0 12px}
+.hero h1{max-width:18ch}
+.hero .lead{margin-top:16px}
+.cards3{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;margin-top:28px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
+.card h3{margin-bottom:6px}
+.card p:last-child{margin-bottom:0}
+.npiform{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.npiform input{font:500 1rem var(--font-mono);padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);width:12.5ch}
+.chip{display:inline-block;padding:2px 10px;border-radius:99px;font-weight:600;font-size:.82rem;white-space:nowrap}
+.chip.good{background:var(--good-bg);color:var(--good)}
+.chip.warn{background:var(--warn-bg);color:var(--warn)}
+.chip.bad{background:var(--bad-bg);color:var(--bad)}
+.chip.info{background:var(--accent-soft);color:var(--accent)}
+.promise{margin-top:24px;padding:16px 20px;border-radius:var(--radius);background:var(--accent-soft);color:var(--ink);display:flex;gap:14px;align-items:flex-start}
+.promise strong{font-family:var(--font-display)}
+</style>
+<main id="top">
+<div class="wrap hero">
+  <div class="eyebrow">Provider data, made trustworthy</div>
+  <h1>How the app finds a missing NPI</h1>
+  <p class="lead">Many provider records arrive without their national ID number. This app works out which provider each record is about, and answers only when it is sure. Everything below runs the real matching steps on real example records, so you can watch each decision being made.</p>
+  <div class="promise"><div><strong>The one rule it follows.</strong> A missing ID costs one manual check. A wrong ID quietly corrupts the data. So when the app is not sure, it leaves the record for a person.</div></div>
+</div>
+
+<section id="problem"><div class="wrap">
+  <div class="eyebrow">The problem</div>
+  <h2>Why records lose their ID</h2>
+  <div class="cards3">
+    <div class="card"><h3>What an NPI is</h3><p>Every US healthcare provider has a ten-digit National Provider Identifier. It works like a social security number for a clinician or practice, and it is how claims, directories and credentials are joined together.</p></div>
+    <div class="card"><h3>Why it goes missing</h3><p>Records come from many source systems. Some never captured the NPI, some typed it wrong, and some hold a number that fails its built-in check. In the project this tool was built for, about 31% of records are in that state.</p></div>
+    <div class="card"><h3>What the app does</h3><p>It reads everything else on the record (name, address, phone, specialty), finds the provider it describes, and returns that provider's NPI. If two providers look alike, or the evidence is thin, it holds the record back.</p></div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h3>Try the built-in check</h3>
+    <p class="small muted">A real NPI has ten digits, starts with 1 or 2, and ends in a check digit worked out from the other nine. A mistyped number usually fails. Type one to see.</p>
+    <div class="npiform"><label for="npi-in" class="small">NPI</label><input id="npi-in" value="1234567893" inputmode="numeric" maxlength="12" autocomplete="off"><span id="npi-out" class="chip good" role="status"></span></div>
+  </div>
+</div></section>
+
+<style>
+.tryhead{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.examples{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin:20px 0 10px}
+.ex{all:unset;box-sizing:border-box;cursor:pointer;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.ex:hover{border-color:var(--accent)}
+.ex:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.ex[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent);background:var(--accent-soft)}
+.ex b{font-family:var(--font-display);font-size:1rem}
+.ex span.d{font-size:.86rem;color:var(--muted);line-height:1.4}
+.ex .chip{align-self:flex-start;margin-top:4px}
+.pickrow{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
+.pickrow select,.pickrow button.alt{font:500 .95rem var(--font-body);padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer}
+.rail{display:flex;gap:6px;overflow-x:auto;padding:4px 0 10px}
+.rail button{flex:1 0 auto;min-width:112px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px;cursor:pointer;display:flex;flex-direction:column;gap:0}
+.rail button .n{font:600 .75rem var(--font-body);color:var(--muted)}
+.rail button .t{font:700 .95rem var(--font-display)}
+.rail button[aria-current="step"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.rail button[aria-current="step"] .n{color:var(--accent-ink);opacity:.85}
+.rail button.done{background:var(--accent-soft)}
+.stage{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:clamp(16px,3vw,28px)}
+.stage h3.st{font-size:1.45rem;margin-bottom:4px}
+.stage .what{font-size:1.05rem;max-width:68ch}
+.why{margin:16px 0;padding:12px 16px;background:var(--surface2);border-radius:var(--radius);max-width:76ch}
+.why b{font-family:var(--font-display)}
+.nav2{display:flex;justify-content:space-between;gap:10px;margin-top:22px;flex-wrap:wrap}
+.btn{font:600 .95rem var(--font-body);padding:10px 18px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);cursor:pointer}
+.btn.ghost{background:transparent;color:var(--accent)}
+.btn[disabled]{opacity:.4;cursor:default}
+details.code{margin-top:16px;font-size:.88rem;color:var(--muted)}
+details.code summary{cursor:pointer;font-weight:600}
+details.code p{margin:8px 0 0;max-width:76ch}
+.tw{overflow-x:auto;margin:12px 0}
+table{border-collapse:collapse;width:100%;font-size:.95rem}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--muted);font-size:.82rem;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.mono{font-family:var(--font-mono);font-size:.88rem;word-break:break-word}
+td.nw{white-space:nowrap}
+.cmp th[scope=row]{width:36%;min-width:200px}
+.cmp .fd{font-weight:400;text-transform:none;letter-spacing:0;font-size:.85rem;color:var(--muted);max-width:34ch}
+.rec{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:16px 0}
+.rec label{display:flex;flex-direction:column;gap:3px;font-size:.8rem;font-weight:600;color:var(--muted)}
+.rec input{font:400 1rem var(--font-body);color:var(--ink);padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);width:100%}
+.rec .ro{font:400 1rem var(--font-body);padding:8px 10px;border:1px dashed var(--line);border-radius:8px;color:var(--muted)}
+.rec .missing{border-color:var(--warn);color:var(--warn);background:var(--warn-bg);font-weight:600}
+.bar{display:inline-block;vertical-align:middle;width:84px;height:10px;border-radius:5px;background:var(--surface2);overflow:hidden;margin-right:8px}
+.bar i{display:block;height:100%;background:var(--accent)}
+.bar.low i{background:var(--warn)}
+.funnel{display:grid;gap:8px;margin:14px 0;max-width:640px}
+.frow{display:grid;grid-template-columns:minmax(120px,170px) 1fr 64px;gap:12px;align-items:center;font-size:.92rem}
+.frow .track{background:var(--surface2);border-radius:6px;height:26px;position:relative;overflow:hidden}
+.frow .fill{background:var(--accent);height:100%;min-width:3px;border-radius:6px}
+.frow .val{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+.cands{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+.cand{all:unset;box-sizing:border-box;cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:8px 12px;display:grid;grid-template-columns:1fr auto;gap:2px 10px;background:var(--bg)}
+.cand:hover{border-color:var(--accent)}
+.cand:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.cand[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent)}
+.cand .nm{font-weight:600}
+.cand .sub{grid-column:1;font-size:.84rem;color:var(--muted)}
+.cand .sc{grid-row:1/3;grid-column:2;align-self:center;font:700 1.05rem var(--font-display)}
+.tabs{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:8px 0}
+.tabs button{border:0;background:var(--surface);padding:7px 14px;cursor:pointer;font-weight:600;font-size:.9rem}
+.tabs button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.banner{border-radius:var(--radius);padding:12px 16px;margin:12px 0;max-width:80ch}
+.banner.good{background:var(--good-bg)}
+.banner.warn{background:var(--warn-bg)}
+.banner.bad{background:var(--bad-bg)}
+.banner.info{background:var(--accent-soft)}
+.formula{font-family:var(--font-mono);font-size:.88rem;background:var(--surface2);padding:10px 14px;border-radius:8px;overflow-x:auto;margin:10px 0}
+.gauge{margin:16px 0;max-width:640px}
+.gauge .gl{display:flex;justify-content:space-between;font-weight:600;margin-bottom:6px;gap:12px;flex-wrap:wrap}
+.gauge .gt{position:relative;height:22px;background:var(--surface2);border-radius:11px}
+.gauge .gf{height:100%;border-radius:11px;background:var(--good)}
+.gauge.fail .gf{background:var(--warn)}
+.gauge .tick{position:absolute;top:-5px;bottom:-5px;width:3px;background:var(--ink);border-radius:2px}
+.gauge .tl{position:absolute;top:28px;transform:translateX(-50%);font-size:.78rem;color:var(--muted);white-space:nowrap}
+.gauge{padding-bottom:20px}
+.sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:14px 0}
+.sliders label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:.92rem}
+.sliders input[type=range]{width:100%;accent-color:var(--accent)}
+.outcome{border-radius:12px;padding:16px 20px;margin:16px 0;max-width:80ch}
+.outcome.good{background:var(--good-bg);color:var(--ink)}
+.outcome.warn{background:var(--warn-bg);color:var(--ink)}
+.outcome h4{margin:0 0 4px;font:700 1.25rem var(--font-display)}
+.outcome .npi{font:500 1.35rem var(--font-mono)}
+</style>
+<section id="try"><div class="wrap">
+  <div class="tryhead"><div><div class="eyebrow">Try it</div><h2>Follow one record through the app</h2></div></div>
+  <p class="lead">Pick an example, or choose “Write my own” and type any details. The six steps below show what the app does, what it found, and why. Everything updates as you edit.</p>
+  <div class="examples" id="examples" role="group" aria-label="Example records"></div>
+  <div class="pickrow">
+    <label for="browse" class="small muted">Or browse the 300 test records</label>
+    <select id="browse"></select>
+    <button class="alt" id="blank" type="button">Write my own</button>
+  </div>
+  <div class="rail" id="rail" role="group" aria-label="Steps"></div>
+  <div class="stage" id="stage" aria-live="polite"></div>
+</div></section>
+
+<style>
+.bigs{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:20px 0}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.stat .v{font:700 2rem var(--font-display);line-height:1.1;font-variant-numeric:tabular-nums}
+.stat .l{font-size:.88rem;color:var(--muted)}
+.stat.good .v{color:var(--good)}.stat.warn .v{color:var(--warn)}.stat.bad .v{color:var(--bad)}
+.stackbar{display:flex;height:34px;border-radius:8px;overflow:hidden;margin:12px 0;font-size:.82rem;font-weight:600}
+.stackbar div{display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;padding:0 6px;min-width:0}
+.sb-good{background:var(--good-bg);color:var(--good)}.sb-warn{background:var(--warn-bg);color:var(--warn)}.sb-bad{background:var(--bad-bg);color:var(--bad)}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:16px 0}
+.chartbox{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.chartbox h4{margin:0 0 4px;font:700 1rem var(--font-display)}
+.chartbox svg{width:100%;height:auto;display:block}
+.chartbox text{fill:var(--muted);font:12px var(--font-body)}
+</style>
+<section id="big" style="background:var(--surface2)"><div class="wrap">
+  <div class="eyebrow">Across 300 test records</div>
+  <h2>How well does it do, and what does the safety setting change?</h2>
+  <p class="lead">These are 300 made-up provider records whose true NPI is known, so every answer can be checked. The two bars below are the same ones from step 6. Move them and watch the trade-off between answering more records and answering wrongly.</p>
+  <div class="sliders">
+    <label for="thr">Confidence bar: <span id="thr-v"></span><input id="thr" type="range" min="50" max="100" step="1"></label>
+    <label for="mrg">Lead over the runner-up: <span id="mrg-v"></span><input id="mrg" type="range" min="0" max="30" step="1"></label>
+  </div>
+  <div id="bigout"></div>
+</div></section>
+
+<section id="limits"><div class="wrap">
+  <div class="eyebrow">Limits</div>
+  <h2>What this does not prove yet</h2>
+  <div class="cards3">
+    <div class="card"><h3>The data is synthetic</h3><p>The registry here is clean and complete, and every provider has a partner record. Real national directory data has stale and missing entries. The clean-data results above are an upper bound, not a forecast.</p></div>
+    <div class="card"><h3>Messy data raises wrong answers</h3><p>When the test data is degraded in controlled ways, the rule-based version made about 1.6% to 2.6% wrong matches on records with no NPI, against a target of 0.5%. Most were look-alikes accepted because the true provider was in neither source.</p></div>
+    <div class="card"><h3>A learned check helps, but not enough</h3><p>A trained “is this one right?” check cut wrong matches by roughly a third on messy data at a high bar. It still did not reach 0.5%. A real sample from the client is the next step.</p></div>
+  </div>
+  <p class="small muted" style="margin-top:16px">Figures come from the project's results document, computed on 14 December 2026. The browser version on this page reproduces the Python app's answer, strength and lead on all 300 test records.</p>
+</div></section>
+
+<style>
+.dl dt{font-family:var(--font-display);font-weight:700;margin-top:14px}
+.dl dd{margin:2px 0 0;max-width:70ch;color:var(--muted)}
+details.faq{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px;margin-bottom:8px}
+details.faq summary{cursor:pointer;font-weight:600}
+details.faq p{margin:8px 0 0;color:var(--muted);max-width:70ch}
+footer{padding:28px 0 56px;color:var(--muted);font-size:.9rem}
+</style>
+<section id="help" style="background:var(--surface2)"><div class="wrap">
+  <div class="two">
+    <div><div class="eyebrow">Plain-language glossary</div><h2>Terms used above</h2>
+      <dl class="dl">
+        <dt>NPI</dt><dd>The ten-digit national ID of a US healthcare provider.</dd>
+        <dt>Registry</dt><dd>A directory with one clean entry per provider. Here it stands in for the national NPI directory.</dd>
+        <dt>Known records</dt><dd>Other source records that already carry a valid NPI. They are a second place to look.</dd>
+        <dt>Match strength</dt><dd>How alike a record and a candidate are, from 0% to 100%. Called the score in the code.</dd>
+        <dt>Lead</dt><dd>The gap between the best candidate and the best candidate who is a different person. A small lead means two people look alike. Called the margin in the code.</dd>
+        <dt>Confidence bar</dt><dd>The lowest match strength the app accepts. Called the threshold in the code.</dd>
+        <dt>Shortlist</dt><dd>The few providers that share at least one clue with the record, so the app does not compare against everyone. Called blocking in the code.</dd>
+        <dt>Held for a person</dt><dd>The app did not answer. The record goes to manual review.</dd>
+        <dt>Wrong merge</dt><dd>A record given the NPI of a different provider. The worst outcome, and the one the app is built to avoid.</dd>
+      </dl></div>
+    <div><div class="eyebrow">Questions people ask</div><h2>Good to know</h2>
+      <details class="faq"><summary>Is this using AI?</summary><p>The version shown here uses fixed rules and arithmetic, so every number can be explained. The project also has optional variants that add a trained classifier or a language model for the hard cases.</p></details>
+      <details class="faq"><summary>Why not just pick the best match every time?</summary><p>Because a best match can still be wrong. If two providers look the same, any pick is a coin toss. Leaving those for a person costs minutes. A wrong NPI can follow a provider through claims and directories for years.</p></details>
+      <details class="faq"><summary>What happens to held records?</summary><p>They are listed for manual review. In the default test above, 10 of the 20 held records already had the right provider on top, so a reviewer can often confirm them quickly.</p></details>
+      <details class="faq"><summary>Why does a provider who moved still match?</summary><p>People keep their name and specialty when they move. When the street and phone both differ but the name agrees, the app scores on the name instead, and caps the result at 90% so a move never looks as certain as a perfect match.</p></details>
+      <details class="faq"><summary>Can I trust the numbers on this page?</summary><p>The browser logic is a direct port of the Python code and gives the same NPI, strength and lead on all 300 test records. The records themselves are synthetic, so treat the percentages as a demonstration, not a promise for real data.</p></details>
+      <details class="faq"><summary>Where is the code?</summary><p>In the <code>npifinder</code> Python package: <code>normalize.py</code> (tidy up), <code>matchers.py</code> (shortlist and combine), <code>scoring.py</code> (compare) and <code>evaluate.py</code> (decide).</p></details>
+    </div>
+  </div>
+</div></section>
+</main>
+<footer><div class="wrap">Built on synthetic provider records. No real patient or provider data appears on this page.</div></footer>
+
+<script src="data.js"></script>
+<script src="engine.js"></script>
+<script>
+(function () {
+'use strict';
+var E = window.NPIEngine, D = window.NPI_DATA;
+E.setTables(D);
+
+/* ---------- helpers ---------- */
+function $(s, r) { return (r || document).querySelector(s); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function obj(cols, row) { var o = {}; cols.forEach(function (c, i) { o[c] = row[i]; }); return o; }
+function pct(x) { return Math.round(x * 100) + '%'; }
+function pct1(x) { return (Math.floor(x * 1000 + 1e-9) / 10).toFixed(1) + '%'; }
+function titleCase(s) { return String(s || '').toLowerCase().replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }); }
+function fullName(r) { return [r.first_name, r.middle_name, r.last_name, r.suffix].filter(Boolean).join(' '); }
+var CASES = {
+  standard: 'Ordinary records', group_practice: 'Group practice, many clinicians at one address',
+  family_same_address: 'Relatives sharing an address', same_name_diff_person: 'Different people with the same name',
+  moved: 'Provider moved', name_change: 'Surname changed'
+};
+
+/* ---------- data ---------- */
+var reg = D.registry.rows.map(function (r) { var o = obj(D.registry.cols, r); o.address = o.practice_address; return o; });
+var pool = D.pool.rows.map(function (r) { return obj(D.pool.cols, r); });
+var M = E.buildMatcher(reg, pool);
+var TEST = D.test.rows.map(function (r) { return obj(D.test.cols, r); });
+var byNpi = {}; reg.forEach(function (r) { byNpi[r.npi] = r; });
+var TOTAL_ROWS = { registry: reg.length, pool: pool.length };
+
+var ALL = TEST.map(function (t, i) {
+  var p = M.predict(Object.assign({}, t, { npi: '' })).ensemble;
+  return { id: t.record_id, kase: t.case_type, truth: t.true_npi, npi: p.npi, score: p.score, margin: p.margin, py: t.py_npi, pyNums: D.test.py_nums[i] };
+});
+var AGREE = ALL.every(function (a) { return a.npi === a.py && Math.abs(a.score - a.pyNums[0]) < 1e-9 && Math.abs(a.margin - a.pyNums[1]) < 1e-9; });
+
+var EXAMPLES = [
+  ['R000096', 'Different spellings, same person', 'Written as “Em Clark” with the address typed two ways.'],
+  ['R000149', 'Only an initial', 'The first name is just “G.”'],
+  ['R005032', 'Surname changed', '“Bill Sanders” kept the address and phone but has a new surname.'],
+  ['R000505', 'Moved to a new office', 'Same name and specialty, different address.'],
+  ['R007127', 'Relatives, told apart by Jr', 'Two people with one name at one address.'],
+  ['R007126', 'Relatives, no suffix', 'The same pair, but this record has no suffix to tell them apart.'],
+  ['R000091', 'Two identical-looking people', 'Two different providers match equally well.'],
+  ['R001167', 'Right guess, not enough proof', 'The best match is correct, but the evidence is thin.'],
+  ['R001387', 'Too little to go on', 'An initial and a surname, at an address that has changed.']
+];
+var BLANK = { record_id: 'MINE', first_name: '', middle_name: '', last_name: '', suffix: '', specialty: '', address: '', city: '', state: '', zip: '', phone: '', source_system: '', quality_tier: '' };
+
+/* ---------- state ---------- */
+var S = {
+  exId: 'R000096', raw: null, truth: '', kase: '', step: 0, src: 'registry', cand: 0, revealed: false,
+  thr: 0.85, mrg: 0.03, res: null, custom: false
+};
+var STEPS = ['The record', 'Tidy up', 'Shortlist', 'Compare', 'Combine', 'Decide'];
+
+function loadExample(id) {
+  var t = TEST.filter(function (x) { return x.record_id === id; })[0];
+  S.exId = id; S.raw = Object.assign({}, t); S.truth = t.true_npi; S.kase = t.case_type; S.custom = false;
+  S.cand = 0; S.revealed = false; recompute();
+}
+function loadBlank() {
+  S.exId = ''; S.raw = Object.assign({}, BLANK); S.truth = ''; S.kase = ''; S.custom = true; S.cand = 0; S.revealed = false; recompute();
+}
+function recompute() { S.res = M.predict(Object.assign({}, S.raw, { npi: '', record_id: S.raw.record_id || 'LIVE' })); }
+function answered(p) { return E.decide(p, S.thr, S.mrg); }
+
+/* ---------- intro NPI check ---------- */
+function npiCheck() {
+  var v = $('#npi-in').value.trim(), out = $('#npi-out'), ok = E.isValidNpi(v);
+  out.textContent = ok ? 'Passes the check' : (v.length === 10 && /^\d+$/.test(v) ? 'Fails the check digit' : 'Not ten digits starting with 1 or 2');
+  out.className = 'chip ' + (ok ? 'good' : 'bad');
+}
+$('#npi-in').addEventListener('input', npiCheck); npiCheck();
+
+/* ---------- examples picker ---------- */
+function renderExamples() {
+  var html = EXAMPLES.map(function (e) {
+    var a = ALL.filter(function (x) { return x.id === e[0]; })[0];
+    var ans = E.decide(a, S.thr, S.mrg);
+    return '<button class="ex" type="button" data-id="' + e[0] + '" aria-pressed="' + (!S.custom && S.exId === e[0]) + '"><b>' + esc(e[1]) + '</b><span class="d">' + esc(e[2]) + '</span><span class="chip ' + (ans ? 'good' : 'warn') + '">' + (ans ? 'App answers' : 'App holds it') + '</span></button>';
+  }).join('');
+  $('#examples').innerHTML = html;
+}
+function renderBrowse() {
+  var groups = {};
+  TEST.forEach(function (t) { (groups[t.case_type] = groups[t.case_type] || []).push(t); });
+  var h = '<option value="">Choose a record…</option>';
+  Object.keys(CASES).forEach(function (k) {
+    if (!groups[k]) return;
+    h += '<optgroup label="' + esc(CASES[k]) + '">' + groups[k].map(function (t) {
+      return '<option value="' + t.record_id + '">' + esc(t.record_id + '  ' + (fullName(t) || '(no name)')) + '</option>';
+    }).join('') + '</optgroup>';
+  });
+  $('#browse').innerHTML = h;
+}
+
+/* ---------- rail ---------- */
+function renderRail() {
+  $('#rail').innerHTML = STEPS.map(function (s, i) {
+    return '<button type="button" data-i="' + i + '" class="' + (i < S.step ? 'done' : '') + '"' + (i === S.step ? ' aria-current="step"' : '') + '><span class="n">Step ' + (i + 1) + '</span><span class="t">' + s + '</span></button>';
+  }).join('');
+}
+
+/* ---------- shared bits ---------- */
+function navButtons() {
+  return '<div class="nav2"><button class="btn ghost" type="button" data-go="-1"' + (S.step === 0 ? ' disabled' : '') + '>Back</button>' +
+    (S.step < STEPS.length - 1 ? '<button class="btn" type="button" data-go="1">Next: ' + STEPS[S.step + 1] + '</button>' : '<button class="btn" type="button" data-go="reset">Try another record</button>') + '</div>';
+}
+function curious(text) { return '<details class="code"><summary>For the curious</summary><p>' + text + '</p></details>'; }
+function candLabel(c) {
+  var r = c.row.raw;
+  return { name: fullName(r) + (r.credential ? ', ' + r.credential : ''), sub: [r.specialty, r.city, r.state].filter(Boolean).join(' · ') };
+}
+function srcName(s) { return s === 'registry' ? 'Registry' : 'Known records'; }
+
+/* ---------- step 1 ---------- */
+var FIELDS = [
+  ['first_name', 'First name'], ['middle_name', 'Middle name'], ['last_name', 'Last name'], ['suffix', 'Suffix (Jr, Sr, III)'],
+  ['specialty', 'Specialty'], ['address', 'Street address'], ['city', 'City'], ['state', 'State'], ['zip', 'ZIP code'], ['phone', 'Phone']
+];
+function step1() {
+  var inputs = FIELDS.map(function (f) {
+    return '<label>' + f[1] + '<input data-f="' + f[0] + '" value="' + esc(S.raw[f[0]]) + '" autocomplete="off"></label>';
+  }).join('');
+  return '<h3 class="st">1. A record arrives with no NPI</h3>' +
+    '<p class="what">This is the record the app has to work with. Every field is editable, so you can change a spelling and watch the later steps react.</p>' +
+    '<div class="rec"><label>NPI<span class="ro missing">Missing</span></label>' + inputs + '</div>' +
+    '<div class="why"><b>Why this is hard.</b> The same provider shows up in many source systems, each writing details its own way. “Bob” and “Robert”, “12 Oak St.” and “12 OAK STREET”, a phone with or without brackets. Without an NPI there is nothing to look up, so the app has to work out who this is from the rest of the record.</div>' +
+    (S.custom ? '<div class="banner info">You are working with your own record. Try a common name from the examples, such as a first name “Em”, last name “Clark”, state “OH”, to see candidates appear.</div>' : '') +
+    curious('The app reads each file with <code>pipeline.read_csv</code> and builds the matcher with <code>matchers.ensemble_plus</code>. Every missing or invalid NPI is checked with <code>npi.is_valid_npi</code>.') + navButtons();
+}
+
+/* ---------- step 2 ---------- */
+function whyTidy(f, raw, rec) {
+  var r = String(raw == null ? '' : raw);
+  if (!r.trim()) return '<span class="muted">Blank, so this field is skipped when comparing.</span>';
+  switch (f) {
+    case 'first_name':
+      if (rec.first_raw.length === 1) return 'Just an initial. It can still match any first name that starts with “' + esc(rec.first_raw) + '”.';
+      if (rec.first !== rec.first_raw) return 'A known nickname. “' + esc(rec.first_raw) + '” is treated as “' + esc(rec.first) + '”.';
+      return rec.first_raw === r ? 'Already tidy.' : 'Capitals, dots and accents removed.';
+    case 'last_name': return rec.last === r ? 'Already tidy.' : 'Capitals, accents, spaces and punctuation removed.';
+    case 'middle_name': return 'Only the first letter is kept. Two different middle initials mean two different people.';
+    case 'suffix':
+      if (!rec.suffix) return 'Not a suffix the app recognises.';
+      return rec.suffix === r.toLowerCase() ? 'Already tidy.' : 'One short form for every way of writing it. Jr and Junior are the same.';
+    case 'address': return rec.street === r ? 'Already tidy.' : 'Street words shortened to one standard form (Street to st, North to n), punctuation removed. The house number is set aside to catch “same street, different building”.';
+    case 'phone': return rec.phone ? 'Only the ten digits are kept. Brackets, dashes, country code and extension are dropped.' : 'Not a full ten-digit number, so it is ignored rather than guessed.';
+    case 'zip': return rec.zip ? 'The first five digits.' : 'Fewer than five digits, so it is ignored.';
+    case 'state': return 'Upper case. Candidates from another state are ruled out.';
+    case 'specialty': return 'Lower case, so “Cardiology” and “cardiology” are the same.';
+  }
+  return '';
+}
+function step2() {
+  var rec = S.res.record;
+  var tidy = { first_name: rec.first, middle_name: rec.middle, last_name: rec.last, suffix: rec.suffix, address: rec.street, phone: rec.phone, zip: rec.zip, state: rec.state, specialty: rec.specialty };
+  var order = ['first_name', 'middle_name', 'last_name', 'suffix', 'specialty', 'address', 'state', 'zip', 'phone'];
+  var label = {}; FIELDS.forEach(function (f) { label[f[0]] = f[1]; });
+  var rows = order.map(function (f) {
+    return '<tr><th scope="row">' + label[f] + '</th><td>' + esc(S.raw[f]) + '</td><td class="mono">' + (tidy[f] ? esc(tidy[f]) : '<span class="muted">(none)</span>') + '</td><td>' + whyTidy(f, S.raw[f], rec) + '</td></tr>';
+  }).join('');
+  return '<h3 class="st">2. Tidy the details so they can be compared</h3>' +
+    '<p class="what">Before comparing anything, the app rewrites each field in one agreed form. The same rewriting is applied to the registry and the known records, so equal things end up looking equal.</p>' +
+    '<div class="tw"><table><thead><tr><th>Field</th><th>As written</th><th>After tidying</th><th>What changed, and why</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="why"><b>Why it matters.</b> Without this step a computer sees “Em” and “Emily” as different names, and “12 OAK ST.” and “12 Oak Street” as different addresses. After it, they are the same. The goal is to remove differences in writing, never differences between people.</div>' +
+    curious('<code>normalize.prepare</code> runs once per batch and calls <code>norm_name</code>, <code>canonical_first</code> (the nickname table), <code>norm_suffix</code>, <code>norm_street</code> (street types and directions), <code>norm_phone</code> and <code>norm_zip</code>.') + navButtons();
+}
+
+/* ---------- step 3 ---------- */
+function step3() {
+  var rec = S.res.record, keys = E.blockingKeys(rec);
+  var res = S.res;
+  function count(src, k) { var l = M[src].index.get(k[2]); return l ? l.length : 0; }
+  var clueRows = keys.length ? keys.map(function (k) {
+    return '<tr><td>' + esc(k[1]) + '</td><td class="num">' + count('registry', k).toLocaleString() + '</td><td class="num">' + count('pool', k).toLocaleString() + '</td></tr>';
+  }).join('') : '<tr><td colspan="3" class="muted">This record has no usable clue yet. Add a last name and state, or a phone number.</td></tr>';
+  function fun(src, label) {
+    var r = res[src], total = TOTAL_ROWS[src];
+    var rows = [['Everyone listed', total, total], ['Share at least one clue', r.sharedClue, r.sharedClue], ['Also in the same state', r.sameStateCount, r.sameStateCount], ['Different providers', r.npiCount, r.npiCount]];
+    return '<div><h3 style="font-size:1rem;margin-bottom:6px">' + label + '</h3><div class="funnel">' + rows.map(function (x) {
+      var w = Math.max(0.4, Math.sqrt(x[1] / total) * 100);
+      return '<div class="frow"><span>' + x[0] + '</span><div class="track"><div class="fill" style="width:' + w + '%"></div></div><span class="val">' + x[1].toLocaleString() + '</span></div>';
+    }).join('') + '</div></div>';
+  }
+  return '<h3 class="st">3. Draw up a shortlist</h3>' +
+    '<p class="what">Comparing the record with every provider would be slow, and at the real project size (about 250 million records) impossible. So the app first picks out only the providers that share at least one simple clue with this record.</p>' +
+    '<div class="tw"><table><thead><tr><th>Clues this record offers</th><th class="num">Registry entries sharing it</th><th class="num">Known records sharing it</th></tr></thead><tbody>' + clueRows + '</tbody></table></div>' +
+    '<div class="two">' + fun('registry', 'Registry (' + TOTAL_ROWS.registry.toLocaleString() + ' providers)') + fun('pool', 'Known records (' + TOTAL_ROWS.pool.toLocaleString() + ' with a valid NPI)') + '</div>' +
+    '<div class="why"><b>Two sources, on purpose.</b> The registry is clean but can be out of date. The known records are messier, but may include a provider the registry lacks. Using both means one can cover for the other. Bars are drawn on a square-root scale so small numbers stay visible.</div>' +
+    '<div class="banner warn"><b>A built-in blind spot.</b> A provider who shares none of these clues with the record will never be found. The project measures how often that happens (the “recall” report).</div>' +
+    curious('<code>matchers.BlockIndex</code> builds the clue index; <code>matchers._blocking_keys</code> lists the four clues; <code>matchers.same_state</code> drops candidates from another state.') + navButtons();
+}
+
+/* ---------- step 4 ---------- */
+var FDESC = {
+  last: ['Last name', 'Spelling similarity. A typo or spelling variant still scores high.'],
+  first: ['First name', 'Known nicknames count as equal. A bare initial that fits counts as 85%.'],
+  street: ['Street address', 'Same words in any order. If both house numbers are given and differ, it is capped at 30%.'],
+  phone: ['Phone', 'Identical is 100%. Off by one or two digits is 70%.'],
+  suffix: ['Suffix', 'Same is 100%. Different is 0%, and it vetoes the match.'],
+  specialty: ['Specialty', 'Same or not.'],
+  zip: ['ZIP code', 'Same or not.']
+};
+var FWEIGHT_NOTE = 'Importance';
+function showVal(f, a, b) {
+  var map = { last: 'last', first: 'first', street: 'street', phone: 'phone', suffix: 'suffix', specialty: 'specialty', zip: 'zip' };
+  var k = map[f]; return [a[k], b[k]];
+}
+function candidateDetail(c) {
+  var rec = S.res.record, d = c.detail, W = E.WEIGHTS, rows = '', earned = 0, possible = 0;
+  E.FIELD_ORDER.forEach(function (f) {
+    var s = d.sims[f], v = showVal(f, rec, c.row), meaning = FDESC[f];
+    var pts = s === null ? null : s * W[f];
+    if (s !== null) { earned += pts; possible += W[f]; }
+    rows += '<tr><th scope="row">' + meaning[0] + '<div class="fd">' + meaning[1] + '</div></th>' +
+      '<td class="mono nw">' + (v[0] ? esc(v[0]) : '<span class="muted">blank</span>') + '</td><td class="mono nw">' + (v[1] ? esc(v[1]) : '<span class="muted">blank</span>') + '</td>' +
+      '<td class="nw">' + (s === null ? '<span class="muted">Skipped (blank)</span>' : '<span class="bar' + (s < 0.5 ? ' low' : '') + '"><i style="width:' + Math.round(s * 100) + '%"></i></span>' + pct(s)) + '</td>' +
+      '<td class="num">' + W[f].toFixed(1) + '</td><td class="num">' + (pts === null ? '–' : pts.toFixed(2)) + '</td></tr>';
+  });
+  var banner = '';
+  if (d.rule === 'veto') banner = '<div class="banner bad"><b>Veto.</b> The ' + (d.veto === 'suffix' ? 'suffixes differ' : 'middle initials differ') + ' (“' + esc(rec[d.veto]) + '” and “' + esc(c.row[d.veto]) + '”). That means two different people, so the strength drops to 0%, however well everything else matches.</div>';
+  else if (d.rule === 'moved') banner = '<div class="banner info"><b>Looks like a provider who moved.</b> The street and the phone both differ, yet the name agrees. The app sets the location aside and scores the last name, first name, suffix and specialty instead. That gives ' + pct(d.change.explained) + ', held to a cap of ' + pct(E.EXPLAINED_CHANGE_CAP) + ' so that a move never looks as sure as a perfect match. Plain average was ' + pct(d.plain) + '.</div>';
+  else if (d.rule === 'renamed') banner = '<div class="banner info"><b>Looks like a changed surname.</b> The surname differs, but the first name, street and phone agree. The app sets the surname aside and scores everything else. That gives ' + pct(d.change.explained) + ', held to a cap of ' + pct(E.EXPLAINED_CHANGE_CAP) + '. Plain average was ' + pct(d.plain) + '.</div>';
+  else if (d.rule === 'specialty-differs') banner = '<div class="banner warn"><b>Different specialty.</b> A cardiologist and a dentist at the same address are probably two people, so the app does not excuse any move or name change here.</div>';
+  else if (d.rule === 'plain-higher') banner = '<div class="banner info"><b>Move or name-change rule checked, no change.</b> The plain average of ' + pct(d.plain) + ' was already higher than the rule would give.</div>';
+  var lab = candLabel(c);
+  return '<h4 style="margin:14px 0 4px;font:700 1.1rem var(--font-display)">' + esc(lab.name) + ' <span class="mono muted">' + c.npi + '</span></h4><div class="small muted">' + esc(lab.sub) + '</div>' +
+    '<div class="tw"><table class="cmp"><thead><tr><th>Field</th><th>This record</th><th>Candidate</th><th>How alike</th><th class="num">' + FWEIGHT_NOTE + '</th><th class="num">Points</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="formula">Plain strength = points earned ÷ points possible = ' + earned.toFixed(2) + ' ÷ ' + possible.toFixed(2) + ' = ' + pct(d.plain) + '</div>' + banner +
+    '<p><b>Final strength for this candidate: <span style="font-size:1.25rem">' + pct1(d.final) + '</span></b></p>';
+}
+function step4() {
+  var r = S.res[S.src], list = r.ranked.slice(0, 6);
+  if (S.cand >= list.length) S.cand = 0;
+  var tabs = '<div class="tabs" role="group" aria-label="Where to look">' + ['registry', 'pool'].map(function (s) {
+    return '<button type="button" data-src="' + s + '" aria-pressed="' + (S.src === s) + '">' + srcName(s) + ' (' + S.res[s].npiCount + ')</button>';
+  }).join('') + '</div>';
+  var cands = list.length ? '<div class="cands">' + list.map(function (c, i) {
+    var l = candLabel(c);
+    return '<button type="button" class="cand" data-c="' + i + '" aria-pressed="' + (i === S.cand) + '"><span class="nm">' + esc(l.name) + (i === 0 ? ' <span class="chip info">Best</span>' : '') + '</span><span class="sub">' + esc(l.sub) + ' · NPI ' + c.npi + '</span><span class="sc">' + pct(c.score) + '</span></button>';
+  }).join('') + '</div>' : '<div class="banner warn">No candidates came out of the shortlist for this source, so it cannot suggest anyone.</div>';
+  return '<h3 class="st">4. Compare, field by field</h3>' +
+    '<p class="what">Each shortlisted provider is compared with the record, one field at a time. A field both sides have is scored from 0% to 100%, multiplied by how much that field matters, and averaged. A field either side leaves blank is skipped, so a sparse record is not punished for what it does not say.</p>' +
+    tabs + '<div class="small muted">Showing the six strongest of ' + r.npiCount + ' providers. Pick one to see its working.</div>' + cands +
+    (list.length ? candidateDetail(list[S.cand]) : '') +
+    '<div class="why"><b>Why weights.</b> A matching surname says more than a matching ZIP code, so surname counts 3.0 and ZIP counts 0.5. The suffix veto and the move rule exist because a plain average treats “Sr” and “Jr” at one address as nearly the same person, and a provider who moved as nearly a stranger.</div>' +
+    curious('<code>scoring.pair_score_plus</code> runs the comparisons in <code>scoring.COMPARATORS</code>, then applies <code>has_hard_conflict</code> (veto) and <code>_explained_change</code> (move or rename). Weights are in <code>scoring.WEIGHTS</code>.') + navButtons();
+}
+
+/* ---------- step 5 ---------- */
+function step5() {
+  var res = S.res, e = res.ensemble;
+  function srcCard(s) {
+    var r = res[s], top = r.ranked[0];
+    if (!top) return '<div class="card"><h3>' + srcName(s) + '</h3><p class="muted">Found nobody to suggest.</p></div>';
+    var l = candLabel(top), second = r.ranked[1];
+    return '<div class="card"><h3>' + srcName(s) + ' suggests</h3><p><b>' + esc(l.name) + '</b><br><span class="mono">' + top.npi + '</span></p><p class="small">Strength <b>' + pct(top.score) + '</b>.<br>Its own lead over its next-best person: <b>' + pct(r.margin) + '</b>' + (second ? ' (next best ' + pct(second.score) + ')' : ' (nobody else)') + '.</p></div>';
+  }
+  var totals = e.totals.map(function (t, i) {
+    var top = (res.registry.ranked.concat(res.pool.ranked)).filter(function (c) { return c.npi === t.npi; })[0];
+    var l = top ? candLabel(top) : { name: t.npi };
+    return '<tr><th scope="row">' + esc(l.name) + '<div class="mono muted" style="font-weight:400">' + t.npi + '</div></th><td>' + (t.agree === 2 ? 'Both sources' : 'One source') + '</td><td class="num">' + pct(Math.max.apply(null, t.scores)) + '</td><td class="num">' + (t.agree === 2 ? '+5' : '0') + '</td><td class="num"><b>' + pct1(t.total) + '</b></td></tr>';
+  }).join('');
+  var verdict;
+  if (!e.npi) verdict = '<div class="banner warn">Neither source suggested anybody, so there is nothing to combine.</div>';
+  else {
+    var parts = [e.totals.length < 2 ? 'the winner\'s lead over any other suggestion (nobody else was suggested, so the full ' + pct(e.lead || 0) + ')' : 'the winner\'s lead over the other suggestion (' + pct(e.lead || 0) + ')', 'the weakest lead among the sources that back it (' + pct(e.backing) + ')'];
+    verdict = '<div class="banner ' + (e.margin >= S.mrg ? 'good' : 'warn') + '"><b>Combined: ' + pct1(e.score) + ' strength, ' + pct1(e.margin) + ' lead.</b> The lead is the smaller of two numbers: ' + parts[0] + ' and ' + parts[1] + '.</div>';
+  }
+  return '<h3 class="st">5. Put the two sources together</h3>' +
+    '<p class="what">Each source puts forward its single best person. If both name the same person, that is reassuring, so the app adds a small bonus. If they name different people, the stronger one wins and the other becomes the runner-up.</p>' +
+    '<div class="two">' + srcCard('registry') + srcCard('pool') + '</div>' +
+    (e.totals.length ? '<div class="tw"><table><thead><tr><th>Person</th><th>Backed by</th><th class="num">Best strength</th><th class="num">Agreement bonus</th><th class="num">Combined</th></tr></thead><tbody>' + totals + '</tbody></table></div>' : '') + verdict +
+    '<div class="why"><b>Why the lead is capped by the weakest source.</b> Suppose the known records contain two relatives who match equally well, but the registry has only one of them. The registry agrees with the pick and looks confident, yet it never saw the other person. So if any backing source saw a near-tie, the app keeps that doubt instead of letting agreement hide it.</div>' +
+    curious('<code>matchers.EnsembleMatcher.combine</code> adds 0.05 for each extra source, caps the total at 1, and sets the margin to <code>min(lead, backing margin)</code>. Ties are broken by NPI so the same input always gives the same output.') + navButtons();
+}
+
+/* ---------- step 6 ---------- */
+function gauge(label, val, bar, barLabel, ok, max) {
+  var m = max || 1, w = Math.min(100, val / m * 100), tp = Math.min(100, bar / m * 100);
+  return '<div class="gauge ' + (ok ? '' : 'fail') + '"><div class="gl"><span>' + label + '</span><span>' + pct1(val) + (ok ? ' · clears the bar' : ' · below the bar') + '</span></div><div class="gt"><div class="gf" style="width:' + w + '%"></div><div class="tick" style="left:' + tp + '%"></div><div class="tl" style="left:' + Math.min(92, Math.max(8, tp)) + '%">' + barLabel + ' ' + pct1(bar) + '</div></div></div>';
+}
+function step6dyn() {
+  var e = S.res.ensemble, ok = answered(e), scoreOk = e.score >= S.thr, leadOk = e.margin >= S.mrg;
+  var reasons = [];
+  if (!e.npi) reasons.push('Nobody on the shortlist resembles this record.');
+  else {
+    if (!scoreOk) reasons.push('The best match is not strong enough to trust.');
+    if (!leadOk) reasons.push('Another person looks almost as good, so this could be either of them.');
+  }
+  var top = null; if (e.npi) top = S.res.registry.ranked.concat(S.res.pool.ranked).filter(function (c) { return c.npi === e.npi; })[0];
+  var l = top ? candLabel(top) : null;
+  var outcome = ok ?
+    '<div class="outcome good"><h4>Answer given</h4><div class="npi">' + e.npi + '</div><div>' + esc(l.name) + (l.sub ? ', ' + esc(l.sub) : '') + '</div></div>' :
+    '<div class="outcome warn"><h4>Held for a person</h4><div>' + reasons.map(esc).join(' ') + '</div>' + (e.npi ? '<div class="small" style="margin-top:6px">Best guess, not released: <span class="mono">' + e.npi + '</span> (' + esc(l.name) + ').</div>' : '') + '</div>';
+  var reveal = '';
+  if (S.truth) {
+    if (!S.revealed) reveal = '<button class="btn ghost" type="button" data-reveal="1">Show the real answer from the answer key</button>';
+    else {
+      var tp = byNpi[S.truth], right = e.npi === S.truth;
+      var verdict = ok ? (right ? '<span class="chip good">The answer given was correct</span>' : '<span class="chip bad">The answer given was a wrong merge</span>') :
+        (right ? '<span class="chip info">Held, though the best guess was right</span>' : '<span class="chip info">Held, and the best guess was wrong, so holding was right</span>');
+      reveal = '<div class="banner info"><b>Answer key.</b> This record really belongs to <span class="mono">' + S.truth + '</span>' + (tp ? ' (' + esc(fullName(tp)) + ', ' + esc(tp.specialty) + ', ' + esc(tp.city) + ')' : '') + '. ' + verdict + '</div>';
+    }
+  } else reveal = '<p class="small muted">This is your own record, so there is no answer key to check against.</p>';
+  return gauge('Match strength', e.score, S.thr, 'bar', scoreOk) + gauge('Lead over the runner-up', e.margin, S.mrg, 'bar', leadOk, 0.6) +
+    '<div role="status">' + outcome + '</div>' + reveal;
+}
+function step6() {
+  return '<h3 class="st">6. Answer, or hand it to a person</h3>' +
+    '<p class="what">The app answers only if the match is strong enough <b>and</b> clearly ahead of the runner-up. Both bars are settings, and you can move them.</p>' +
+    '<div class="sliders"><label for="thr6">Confidence bar: <span id="thr6-v">' + pct(S.thr) + '</span><input id="thr6" type="range" min="50" max="100" step="1" value="' + Math.round(S.thr * 100) + '"></label>' +
+    '<label for="mrg6">Lead over the runner-up: <span id="mrg6-v">' + pct(S.mrg) + '</span><input id="mrg6" type="range" min="0" max="30" step="1" value="' + Math.round(S.mrg * 100) + '"></label></div>' +
+    '<div id="s6dyn">' + step6dyn() + '</div>' +
+    '<div class="why"><b>Why leave records unanswered.</b> Raise the confidence bar and the app answers fewer records but makes fewer mistakes. Drop the lead to 0 and it will accept a coin toss between two lookalikes. The right setting depends on how costly a wrong NPI is for the business. The section below shows what each setting does across 300 records.</div>' +
+    curious('<code>evaluate.decide</code> keeps a prediction when <code>score &gt;= threshold</code> and <code>margin &gt;= min_margin</code> and an NPI was predicted. Defaults are 0.85 and 0.03, set in <code>defaults.py</code>.') + navButtons();
+}
+
+/* ---------- stage rendering ---------- */
+var STEP_FN = [step1, step2, step3, step4, step5, step6];
+function renderStage() {
+  $('#stage').innerHTML = STEP_FN[S.step]();
+  renderRail();
+}
+function renderAll() { renderExamples(); renderStage(); renderBig(); }
+
+/* ---------- big picture ---------- */
+function stats(thr, mrg) {
+  var o = { n: ALL.length, ans: 0, right: 0, wrong: 0, held: 0, heldRight: 0, byCase: {} };
+  ALL.forEach(function (a) {
+    var k = o.byCase[a.kase] = o.byCase[a.kase] || { n: 0, ans: 0, right: 0, wrong: 0, held: 0 };
+    k.n++;
+    if (E.decide(a, thr, mrg)) { o.ans++; k.ans++; if (a.npi === a.truth) { o.right++; k.right++; } else { o.wrong++; k.wrong++; } }
+    else { o.held++; k.held++; if (a.npi === a.truth) o.heldRight++; }
+  });
+  return o;
+}
+function line(xs, ys, w, h, pad, ymax, padL) {
+  return xs.map(function (x, i) { return (i ? 'L' : 'M') + (padL + x * (w - padL - pad)).toFixed(1) + ' ' + (h - pad - ys[i] / ymax * (h - 2 * pad)).toFixed(1); }).join(' ');
+}
+function chart(title, note, series, cur, ymax, ylab, color) {
+  var w = 360, h = 200, pad = 34, padL = 46, xs = series.map(function (p) { return (p.t - 0.5) / 0.5; });
+  var d = line(xs, series.map(function (p) { return p.v; }), w, h, pad, ymax, padL);
+  var cx = padL + ((S.thr - 0.5) / 0.5) * (w - padL - pad), cy = h - pad - cur / ymax * (h - 2 * pad);
+  var grid = [0, 0.5, 1].map(function (g) { var y = h - pad - g * (h - 2 * pad); return '<line x1="' + padL + '" x2="' + (w - pad) + '" y1="' + y + '" y2="' + y + '" stroke="var(--line)"/><text x="' + (padL - 6) + '" y="' + (y + 4) + '" text-anchor="end">' + Math.round(g * ymax) + (ylab || '') + '</text>'; }).join('');
+  var xt = [0.5, 0.75, 1].map(function (t) { var x = padL + ((t - 0.5) / 0.5) * (w - padL - pad); return '<text x="' + x + '" y="' + (h - 10) + '" text-anchor="middle">' + Math.round(t * 100) + '%</text>'; }).join('');
+  return '<div class="chartbox"><h4>' + title + '</h4><svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(title + '. ' + note) + '">' + grid + xt + '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2.5"/><line x1="' + cx + '" x2="' + cx + '" y1="' + pad + '" y2="' + (h - pad) + '" stroke="var(--ink)" stroke-dasharray="3 3"/><circle cx="' + cx + '" cy="' + cy + '" r="5" fill="' + color + '" stroke="var(--surface)" stroke-width="2"/></svg><div class="small muted">' + note + ' Horizontal axis is the confidence bar. The dashed line is your current setting.</div></div>';
+}
+function renderBig() {
+  var s = stats(S.thr, S.mrg);
+  $('#thr-v').textContent = pct(S.thr); $('#mrg-v').textContent = pct(S.mrg);
+  $('#thr').value = Math.round(S.thr * 100); $('#mrg').value = Math.round(S.mrg * 100);
+  var wrongPct = s.wrong / s.n * 100;
+  var sweep = [], wsweep = [];
+  for (var t = 50; t <= 100; t += 2) {
+    var q = stats(t / 100, S.mrg); sweep.push({ t: t / 100, v: q.ans / q.n * 100 }); wsweep.push({ t: t / 100, v: q.wrong });
+  }
+  var wmax = Math.max(4, Math.max.apply(null, wsweep.map(function (p) { return p.v; })));
+  var rows = Object.keys(CASES).filter(function (k) { return s.byCase[k]; }).map(function (k) {
+    var c = s.byCase[k];
+    return '<tr><th scope="row">' + CASES[k] + '</th><td class="num">' + c.n + '</td><td class="num">' + c.right + '</td><td class="num">' + (c.wrong ? '<span class="chip bad">' + c.wrong + '</span>' : '0') + '</td><td class="num">' + c.held + '</td></tr>';
+  }).join('');
+  $('#bigout').innerHTML =
+    '<div class="bigs"><div class="stat good"><div class="v">' + s.right + '</div><div class="l">answered, and correct</div></div>' +
+    '<div class="stat ' + (s.wrong ? 'bad' : 'good') + '"><div class="v">' + s.wrong + '</div><div class="l">answered, and wrong (' + wrongPct.toFixed(1) + '% of all records, target 0.5% or less)</div></div>' +
+    '<div class="stat warn"><div class="v">' + s.held + '</div><div class="l">held for a person</div></div>' +
+    '<div class="stat"><div class="v">' + s.heldRight + '</div><div class="l">of the held ones had the right person on top</div></div></div>' +
+    '<div class="stackbar" role="img" aria-label="' + s.right + ' correct, ' + s.wrong + ' wrong, ' + s.held + ' held">' + (s.right ? '<div class="sb-good" style="flex:' + s.right + '">' + (s.right > 20 ? s.right + ' correct' : '') + '</div>' : '') + (s.wrong ? '<div class="sb-bad" style="flex:' + s.wrong + '">' + (s.wrong > 12 ? s.wrong + ' wrong' : '') + '</div>' : '') + (s.held ? '<div class="sb-warn" style="flex:' + s.held + '">' + (s.held > 20 ? s.held + ' held' : '') + '</div>' : '') + '</div>' +
+    '<div class="tw"><table><thead><tr><th>Kind of record</th><th class="num">Records</th><th class="num">Answered correctly</th><th class="num">Answered wrongly</th><th class="num">Held</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="charts">' + chart('Records answered', 'Raising the bar makes the app answer fewer records.', sweep, s.ans / s.n * 100, 100, '%', 'var(--accent)') +
+    chart('Wrong answers', 'Out of 300. Lowering the bar or the lead lets lookalikes through.', wsweep, s.wrong, wmax, '', 'var(--bad)') + '</div>' +
+    '<div class="banner ' + (AGREE ? 'info' : 'warn') + '">' + (AGREE ? '<b>Checked live.</b> The browser version of the matching logic gave the same NPI, strength and lead as the Python application on all 300 records.' : '<b>Mismatch.</b> The browser version differs from the stored Python results on some records.') + '</div>' +
+    '<p class="small muted">At the default settings (an 85% bar and a 3-point lead) the app answered 280 of 300 records, all correctly. All 300 records are synthetic and carry known answers.</p>';
+  renderExamples();
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', function (ev) {
+  var t = ev.target.closest('button'); if (!t) return;
+  if (t.classList.contains('ex')) { loadExample(t.getAttribute('data-id')); S.step = 0; $('#browse').value = ''; renderAll(); return; }
+  if (t.id === 'blank') { loadBlank(); S.step = 0; renderAll(); return; }
+  if (t.closest('#rail')) { S.step = +t.getAttribute('data-i'); renderStage(); return; }
+  var go = t.getAttribute('data-go');
+  if (go) {
+    if (go === 'reset') { S.step = 0; renderStage(); $('#examples').scrollIntoView({ block: 'start' }); return; }
+    S.step = Math.max(0, Math.min(STEPS.length - 1, S.step + (+go))); renderStage(); $('#rail').scrollIntoView({ block: 'nearest' }); return;
+  }
+  if (t.hasAttribute('data-src')) { S.src = t.getAttribute('data-src'); S.cand = 0; renderStage(); return; }
+  if (t.hasAttribute('data-c')) { S.cand = +t.getAttribute('data-c'); renderStage(); return; }
+  if (t.hasAttribute('data-reveal')) { S.revealed = true; renderStage(); return; }
+});
+$('#browse').addEventListener('change', function (e) { if (e.target.value) { loadExample(e.target.value); S.step = 0; renderAll(); } });
+var timer = null;
+document.addEventListener('input', function (ev) {
+  var el = ev.target;
+  if (el.hasAttribute && el.hasAttribute('data-f')) {
+    S.raw[el.getAttribute('data-f')] = el.value;
+    S.custom = true; S.truth = ''; S.revealed = false;
+    clearTimeout(timer); timer = setTimeout(function () { recompute(); S.cand = 0; renderExamples(); }, 120);
+    return;
+  }
+  if (el.id === 'thr' || el.id === 'thr6') S.thr = +el.value / 100;
+  else if (el.id === 'mrg' || el.id === 'mrg6') S.mrg = +el.value / 100;
+  else return;
+  syncBars();
+});
+function syncBars() {
+  renderBig();
+  var d = $('#s6dyn');
+  if (d) {
+    d.innerHTML = step6dyn();
+    $('#thr6-v').textContent = pct(S.thr); $('#mrg6-v').textContent = pct(S.mrg);
+    $('#thr6').value = Math.round(S.thr * 100); $('#mrg6').value = Math.round(S.mrg * 100);
+  }
+}
+document.addEventListener('keydown', function (ev) {
+  if (!ev.altKey || (ev.target.closest && ev.target.closest('input,select,textarea'))) return;
+  if (ev.key === 'ArrowRight') { S.step = Math.min(5, S.step + 1); renderStage(); }
+  if (ev.key === 'ArrowLeft') { S.step = Math.max(0, S.step - 1); renderStage(); }
+});
+
+/* ---------- start ---------- */
+renderBrowse(); loadExample('R000096'); renderAll();
+})();
+</script>
+</body>
+</html>
