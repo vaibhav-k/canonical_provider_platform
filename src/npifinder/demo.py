@@ -1,10 +1,12 @@
 """
-A local demo of the two Azure OpenAI approaches, for people who do not read code.
+A local demo of the whole flow, for people who do not read code.
 
 ``npifinder-demo`` starts a small web server on this computer and serves the page in
-``docs/npi_finder_azure_demo``. The page shows, for each record the rules could not
-settle, who the model would be asked about, the exact message and instructions it
-receives, and (only if you press the button) its real answer.
+``docs/npi_finder_end_to_end``. The page runs the rules first (they need no model),
+then shows, for each record the rules could not settle, who the model would be asked
+about, the exact message and instructions it receives, and (only if you press the
+button) its real answer. ``docs/npi_finder_azure_demo`` is the same AI half on its own;
+pass it as ``--site`` to serve that page instead.
 
 Why a local server: a web page cannot hold an API key safely, and a hosted page is
 not allowed to call Azure. So the page talks to this process, which reuses the
@@ -43,6 +45,7 @@ import pandas as pd
 from .adjudicate import Request, build_request, judge
 from .defaults import MIN_MARGIN, THRESHOLD
 from .embedding import EmbeddingMatcher, row_text
+from .evaluate import decide
 from .llm import AzureClient, BudgetedClient, BudgetExceededError
 from .matchers import (
     EnsemblePlus,
@@ -54,7 +57,7 @@ from .matchers import (
 )
 from .normalize import prepare
 from .npi import is_valid_npi
-from .pipeline import load_data_dir, read_csv
+from .pipeline import build_matcher, load_data_dir, read_csv
 from .settings import (
     AdjudicatorSettings,
     AzureSettings,
@@ -80,6 +83,8 @@ RECORD_FIELDS = (
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
 _MAX_BODY = 100_000
 _MEANING_K = 5
+# The approaches that need no model, in the order the page presents them.
+RULE_APPROACHES = ("registry", "pool", "ensemble", "ensemble-plus")
 _JSON = "application/json"
 
 
@@ -367,6 +372,36 @@ class DemoState:
             f": {self.problem}" if self.problem else "."
         )
 
+    def rules_table(self) -> list[dict[str, Any]]:
+        """
+        How each approach that needs no model does on the test records.
+
+        Same decision rule as the command line: a prediction counts only if its score
+        and lead clear the bars, and every rate is a share of all test records.
+        """
+        tests = pd.DataFrame(list(self._rows.values()))
+        ids: list[Any] = tests["record_id"].tolist()
+        rows: list[dict[str, Any]] = []
+        for name in RULE_APPROACHES:
+            matcher = build_matcher(name, self.pool, self.registry)
+            decided = decide(matcher.predict(tests), self.threshold, self.min_margin)
+            given: list[Any] = decided["decided_npi"].tolist()
+            answered = [(str(i), str(n)) for i, n in zip(ids, given, strict=True) if n]
+            right = sum(
+                1 for i, n in answered if self._answers.get(i, ("", ""))[0] == n
+            )
+            total = len(ids)
+            rows.append(
+                {
+                    "approach": name,
+                    "records": total,
+                    "coverage": len(answered) / total,
+                    "correct_rate": right / total,
+                    "wrong_rate": (len(answered) - right) / total,
+                }
+            )
+        return rows
+
     def snapshot(self) -> dict[str, Any]:
         """
         Every record and its request, for a page that has no server behind it.
@@ -388,6 +423,7 @@ class DemoState:
             "system": self.settings.prompt,
             "records": self.records(),
             "reviews": reviews,
+            "rules": self.rules_table(),
         }
 
     # -- meaning search -----------------------------------------------------------
@@ -659,7 +695,7 @@ def main(
     parser.add_argument(
         "--site",
         type=Path,
-        default=Path("docs/npi_finder_azure_demo"),
+        default=Path("docs/npi_finder_end_to_end"),
         help="folder holding the demo page",
     )
     parser.add_argument("--port", type=int, default=8765)

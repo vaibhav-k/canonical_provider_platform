@@ -197,12 +197,12 @@ What is sent: for each adjudicated record, its normalised name, street, ZIP, sta
 
 ### Local demo
 
-`npifinder-demo` starts a small web server on your computer and opens a page that walks through the `ensemble-llm` and `embedding` approaches for people who do not read code: which records the rules hold back, the shortlist, the exact message and instructions the model gets, its answer, and how the answer becomes a decision.
+`npifinder-demo` starts a small web server on your computer and opens one page that shows the whole flow for people who do not read code. Step 1 runs the four rule-based approaches in the browser (a results table, a funnel of the 300 no-NPI records, and a record-by-record walk from raw text to decision). Step 2 takes the records the rules held back and shows the shortlist, the exact message and instructions the model gets, its answer, and how the answer becomes a decision (`ensemble-llm`, and `embedding` as a second approach). A scoreboard at the end compares rules alone with rules plus AI.
 
 ```powershell
-npifinder-demo                       # serves docs/npi_finder_azure_demo at http://127.0.0.1:8765
+npifinder-demo                       # serves docs/npi_finder_end_to_end at http://127.0.0.1:8765
 npifinder-demo --port 9000 --no-browser
-npifinder-demo --export-snapshot docs/npi_finder_azure_demo/snapshot.js   # rewrite the offline data and exit
+npifinder-demo --export-snapshot docs/npi_finder_end_to_end/snapshot.js   # rewrite the offline data (incl. the rule tables) and exit
 ```
 
 Options: `--data-dir` (default `data`; reads `source_records.csv`, `npi_registry.csv`, `answer_key.csv` and `no_npi_test.csv`), `--env-file` (default `.env`), `--site` (the page folder), `--port` (default 8765), `--no-browser`, `--export-snapshot`.
@@ -210,7 +210,7 @@ Options: `--data-dir` (default `data`; reads `source_records.csv`, `npi_registry
 - It reads the same settings as `npifinder`, with chat and embeddings deployments both required. If they are missing or wrong it still starts, shows the real requests and says what is missing; nothing is faked in place of a model reply.
 - A model request is made only when you press a button. Each one counts against `NPIFINDER_MAX_LLM_CALLS`. The first "search by meaning" embeds every registry row and valid-NPI pool row, one request per `AZURE_OPENAI_EMBEDDING_BATCH_SIZE` texts, and keeps them for the session. The model is only asked about records the rules would hold back, as in `ensemble-llm`.
 - It listens on 127.0.0.1 only, refuses any `Host` that is not localhost, and answers the endpoints that can spend requests (`POST /api/review`, `POST /api/meaning`) only when the `X-NPI-Demo: 1` header is present. The read-only endpoints are `GET /api/status`, `GET /api/records` and `GET /api/review?record=ID`. Keys are never sent to the page.
-- Without the server, `index.html` still works as a preview from `snapshot.js` (real requests, no replies). `docs/npi_finder_explorer/index.html` is the matching explainer for the rule-based steps; it is static, so open it in a browser.
+- Without the server, `index.html` still works as a preview: step 1 runs in the browser (its own copy of the matching code in `engine.js`, checked against the Python results) and step 2 shows the real requests from `snapshot.js` with no replies. The older single-purpose pages remain: `docs/npi_finder_explorer` (rules only, static) and `docs/npi_finder_azure_demo` (AI only).
 
 ## Add your own approach
 

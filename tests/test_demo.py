@@ -351,6 +351,21 @@ def test_snapshot_holds_every_record_and_one_copy_of_the_instructions() -> None:
     assert review["answer"]["true_npi"] == VALID_NPI
 
 
+def test_snapshot_reports_the_four_rule_approaches_on_the_test_records() -> None:
+    snap = _borderline_state(StubClient()).snapshot()
+    rules = snap["rules"]
+    assert [r["approach"] for r in rules] == [
+        "registry",
+        "pool",
+        "ensemble",
+        "ensemble-plus",
+    ]
+    for row in rules:
+        assert row["records"] == 1
+        assert 0.0 <= row["wrong_rate"] <= row["coverage"] <= 1.0
+        assert 0.0 <= row["correct_rate"] <= row["coverage"]
+
+
 def test_main_writes_the_snapshot_and_exits(tmp_path: Path) -> None:
     write_data_dir(tmp_path)
     target = tmp_path / "snapshot.js"
