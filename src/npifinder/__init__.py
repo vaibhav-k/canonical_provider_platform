@@ -24,4 +24,4 @@ How the modules fit together, from the data to the result:
 * ``cli``: the ``npifinder`` command that runs and compares approaches.
 """
 
-__version__ = "0.5.3"
+__version__ = "0.5.4"
