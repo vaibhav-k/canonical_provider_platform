@@ -47,7 +47,7 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | `schema.py` | Column layouts of the CSV files (registry, source records, answer key, pairs), shared by the reader, the generator and the tests |
 | `nppes.py` | `read_nppes`: reads the public NPPES download (CSV or zip) into the `npi_registry.csv` layout, by state, sample or limit |
 | `synth.py` | `synthesize`: writes source records, the two test sets and the answer keys for any registry, seeded; `write_dataset` saves the seven CSVs |
-| `datacli.py` | The `npifinder-data` command (`nppes` and `synth` steps; see [Real registry data](#real-registry-data-nppes)) |
+| `datacli.py` | The `npifinder-data` command (`build`, or its `nppes` and `synth` steps; see [Real registry data](#real-registry-data-nppes)) |
 | `reference/` | `nucc_taxonomy_26_1.csv`, the taxonomy-code-to-specialty list for `--taxonomy-map` |
 | `scripts/` | `check.py` (every gate) and `compare_fractions.py` (the same run at several registry sample sizes) |
 | `demo.py` | The `npifinder-demo` command: a local server and page for the Azure OpenAI approaches (see [Local demo](#local-demo)) |
@@ -87,6 +87,7 @@ The tests need no data folder, no network and no credentials: they run on tiny h
 | `test_azure.py` | Settings, the budget, the SDK wrapper, the adjudicator (including `build_request` and `judge`), the embedding matcher |
 | `test_demo.py` | The demo's records and reviews, what it sends, the offline snapshot, startup, and the server's host, header and path checks, all against a stub. Also the rules walkthrough's data (`/api/rules`), a check that the page's own engine gives the Python answer for every record (runs only if `node` is installed), and that two simultaneous first requests embed the reference rows once |
 | `test_nppes.py`, `test_synth.py`, `test_datacli.py` | The NPPES reader (filters, sampling, zip, missing columns, out-of-range sizes), the dataset generator (seeded, every provider case, the held-out sets) and the `npifinder-data` command |
+| `test_nppes_fixture.py` | The whole path on `tests/fixtures/nppes_registry_sample.csv`, a 463-provider slice of the real NPPES registry (four Texas zip codes, so it keeps real shared addresses and specialty names): records are seeded, and the command line runs on them |
 | `test_reference.py` | The bundled NUCC taxonomy list: 883 unique codes, `code,specialty` columns |
 | `test_normalize.py` | Accent folding, missing values, suffix words, directionals, house numbers, phone extensions and non-ten-digit phones |
 | `test_abstain.py`, `test_recall.py`, `test_stress.py` | The guarded matcher, retrieval recall, degradation |
@@ -105,16 +106,24 @@ Pylance picks up the same strict settings from `pyproject.toml`. Select the `.ve
 
 ## Data
 
-Put these CSVs in `data/` (they are git-ignored; the synthetic dataset zip contains them): `source_records.csv`, `npi_registry.csv`, `hidden_npi_test.csv`, `no_npi_test.csv` and `answer_key.csv`. `ml-labelled` also needs `labelled_pairs.csv`. Other files in the zip, such as `pool_truth.csv`, are not read. Use `--data-dir` to read from somewhere else.
+The default data is built from the real NPPES registry (see [Real registry data](#real-registry-data-nppes)): one command, `npifinder-data build <NPPES zip> data/`, writes everything the commands read into `data/`, which is git-ignored. The source records in it are still simulated.
+
+The original synthetic dataset (its own small registry of invented providers, shipped as a zip) works too. Put these CSVs in `data/`: `source_records.csv`, `npi_registry.csv`, `hidden_npi_test.csv`, `no_npi_test.csv` and `answer_key.csv`. `ml-labelled` also needs `labelled_pairs.csv`. Other files in the zip, such as `pool_truth.csv`, are not read. Use `--data-dir` to read from somewhere else.
 
 ## Real registry data (NPPES)
 
 The registry can be the real one. Download the monthly "NPPES Data Dissemination" zip from CMS (the file is several GB), then:
 
 ```powershell
+npifinder-data build NPPES_Data_Dissemination_<month>_<year>.zip data/
+npifinder --data-dir data/
+```
+
+`build` keeps a 5% sample (`--fraction`, `--seed 1`), names specialties with the bundled NUCC list and writes the whole dataset. Add `--states TX OH GA` to limit it. It is the two steps below run together, which you can still run one at a time to keep the registry file:
+
+```powershell
 npifinder-data nppes NPPES_Data_Dissemination_<month>_<year>.zip registry.csv --states TX OH GA
 npifinder-data synth registry.csv data/ --seed 1
-npifinder --data-dir data/
 ```
 
 `nppes` keeps individual providers (not organizations) with a valid NPI, a name and a US practice address, streams the file in chunks, and writes the `npi_registry.csv` layout. `--fraction`, `--limit` and `--seed` take a repeatable sample. NPPES carries taxonomy codes, not specialty names, so `specialty` holds the code unless you pass `--taxonomy-map` (a CSV with `code` and `specialty`). `reference/nucc_taxonomy_26_1.csv` is that file for all 883 codes of the NUCC Health Care Provider Taxonomy version 26.1 (July 2026), with names written as `Classification, Specialization` (for example `Internal Medicine, Cardiovascular Disease`); NUCC publishes a new version in January and July, and a code missing from the file stays as the code. The column names come from the CMS data dictionary, and the reader names any it cannot find.

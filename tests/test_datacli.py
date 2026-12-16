@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from factories import make_registry
+from factories import make_npi, make_registry
 from test_nppes import NPI_A, NPI_B, person, write_nppes
 
 from npifinder import datacli
@@ -114,3 +114,50 @@ def test_a_bad_fraction_exits_with_a_message(tmp_path: Path) -> None:
                 "2",
             ]
         )
+
+
+def test_build_command_writes_a_data_directory_from_nppes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rows = [
+        person(NPI=npi, **{"Provider First Name": name})
+        for npi, name in zip(
+            [make_npi(n) for n in range(300, 330)],
+            [f"NAME{i}" for i in range(30)],
+            strict=True,
+        )
+    ]
+    source = write_nppes(tmp_path / "npidata_pfile_x.csv", rows)
+    out = tmp_path / "data"
+    text = run(
+        capsys,
+        "build",
+        str(source),
+        str(out),
+        "--fraction",
+        "1",
+        "--hidden",
+        "3",
+        "--no-npi",
+        "3",
+        "--pairs",
+        "20",
+    )
+    assert "30 registry rows" in text
+    assert len(load_data_dir(out)["npi_registry"]) == 30
+
+
+def test_build_uses_the_bundled_taxonomy_list_unless_told_otherwise(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = write_nppes(tmp_path / "n.csv", [person()])
+    out = tmp_path / "data"
+    run(
+        capsys,
+        *("build", str(source), str(out)),
+        *("--fraction", "1", "--hidden", "0", "--no-npi", "0"),
+    )
+    assert datacli.DEFAULT_TAXONOMY.name == "nucc_taxonomy_26_1.csv"
+    assert datacli.DEFAULT_TAXONOMY.is_file()
+    registry = read_csv(out / "npi_registry.csv")
+    assert not registry["specialty"].str.fullmatch("[0-9]{3}[0-9A-Z]{6}X").any()

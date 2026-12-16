@@ -1,10 +1,17 @@
 """
 Prepare the files the matchers read: a registry from NPPES, then source records.
 
-Two steps, run in order::
+One command builds everything from the NPPES download::
+
+    npifinder-data build NPPES_Data_Dissemination_<month>_<year>.zip data/
+
+It is the same as the two steps it replaces, which you can still run one at a time::
 
     npifinder-data nppes npidata_pfile_2005-2026.csv registry.csv --states TX OH GA
     npifinder-data synth registry.csv data/ --seed 1
+
+``build`` samples 5% of the individual providers (``--fraction``), names their
+specialties with the bundled NUCC list and writes the dataset.
 
 ``nppes`` reads the public NPPES download (the CSV, or the zip it comes in) and writes
 the individual providers in the layout of ``npi_registry.csv``. ``synth`` writes
@@ -19,16 +26,31 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import pandas as pd
+
 from .nppes import NppesError, read_nppes
 from .pipeline import read_csv
 from .stress import as_dicts
 from .synth import SynthError, synthesize, write_dataset
 
+# The NUCC list in the repository; ``build`` uses it unless told otherwise.
+DEFAULT_TAXONOMY = (
+    Path(__file__).resolve().parents[2] / "reference" / "nucc_taxonomy_26_1.csv"
+)
+
 
 def build_parser() -> argparse.ArgumentParser:
-    """Define the two subcommands and their options."""
+    """Define the subcommands and their options."""
     parser = argparse.ArgumentParser(prog="npifinder-data", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+
+    build = commands.add_parser("build", help="NPPES download to a data directory")
+    build.add_argument("source", type=Path, help="NPPES zip or npidata_pfile_*.csv")
+    build.add_argument("output", type=Path, help="data directory to write")
+    build.add_argument("--states", nargs="+", default=[], help="keep these states")
+    build.add_argument("--fraction", type=float, default=0.05, help="share to keep")
+    build.add_argument("--taxonomy-map", type=Path, default=DEFAULT_TAXONOMY)
+    _add_record_options(build, seed=1)
 
     nppes = commands.add_parser("nppes", help="read an NPPES download into a registry")
     nppes.add_argument("source", type=Path, help="npidata_pfile_*.csv or its zip")
@@ -42,12 +64,17 @@ def build_parser() -> argparse.ArgumentParser:
     synth = commands.add_parser("synth", help="write source records for a registry")
     synth.add_argument("registry", type=Path, help="registry CSV (from nppes)")
     synth.add_argument("output", type=Path, help="data directory to write")
-    synth.add_argument("--seed", type=int, default=0)
-    synth.add_argument("--coverage", type=float, default=0.85)
-    synth.add_argument("--hidden", type=int, default=400)
-    synth.add_argument("--no-npi", type=int, default=300)
-    synth.add_argument("--pairs", type=int, default=500)
+    _add_record_options(synth, seed=0)
     return parser
+
+
+def _add_record_options(parser: argparse.ArgumentParser, *, seed: int) -> None:
+    """Add the options that shape the generated records."""
+    parser.add_argument("--seed", type=int, default=seed)
+    parser.add_argument("--coverage", type=float, default=0.85)
+    parser.add_argument("--hidden", type=int, default=400)
+    parser.add_argument("--no-npi", type=int, default=300)
+    parser.add_argument("--pairs", type=int, default=500)
 
 
 def _taxonomy(path: Path | None) -> dict[str, str]:
@@ -73,10 +100,10 @@ def _run_nppes(args: argparse.Namespace) -> None:
     print(f"Wrote {len(registry):,} providers to {args.output}")
 
 
-def _run_synth(args: argparse.Namespace) -> None:
-    """Handle the ``synth`` subcommand."""
+def _write_records(registry: pd.DataFrame, args: argparse.Namespace) -> None:
+    """Write the source records and answer keys for ``registry``."""
     data = synthesize(
-        read_csv(args.registry),
+        registry,
         seed=args.seed,
         coverage=args.coverage,
         hidden=args.hidden,
@@ -93,6 +120,23 @@ def _run_synth(args: argparse.Namespace) -> None:
     )
 
 
+def _run_synth(args: argparse.Namespace) -> None:
+    """Handle the ``synth`` subcommand."""
+    _write_records(read_csv(args.registry), args)
+
+
+def _run_build(args: argparse.Namespace) -> None:
+    """Handle the ``build`` subcommand: read NPPES, then write the dataset."""
+    registry = read_nppes(
+        args.source,
+        states=args.states,
+        fraction=args.fraction,
+        seed=args.seed,
+        taxonomy_map=_taxonomy(args.taxonomy_map),
+    )
+    _write_records(registry, args)
+
+
 def main(argv: list[str] | None = None) -> None:
     """
     Run one of the data commands.
@@ -107,6 +151,8 @@ def main(argv: list[str] | None = None) -> None:
     try:
         if args.command == "nppes":
             _run_nppes(args)
+        elif args.command == "build":
+            _run_build(args)
         else:
             _run_synth(args)
     except (FileNotFoundError, NppesError, SynthError) as exc:
