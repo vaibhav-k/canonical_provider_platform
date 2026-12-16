@@ -44,7 +44,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import pandas as pd
 
 from .adjudicate import Request, build_request, judge
-from .defaults import MIN_MARGIN, THRESHOLD
+from .defaults import EMBED_BATCH, MIN_MARGIN, THRESHOLD
 from .embedding import EmbeddingMatcher, row_text
 from .evaluate import decide
 from .llm import AzureClient, BudgetedClient, BudgetExceededError
@@ -152,6 +152,8 @@ class DemoState:
         self._meaning: EmbeddingMatcher | None = None
         self._meaning_lock = threading.Lock()
         self._reference_rows = 0
+        self._approaches: list[dict[str, Any]] | None = None
+        self._approaches_lock = threading.Lock()
 
     # -- what the rules decided ---------------------------------------------------
 
@@ -185,6 +187,7 @@ class DemoState:
                 "candidates": self.settings.candidates,
                 "min_score": self.settings.min_score,
                 "scores": self.settings.scores,
+                "embed_requests": self._embed_requests(),
             },
             "budget": None,
             "azure": None,
@@ -199,6 +202,28 @@ class DemoState:
                 "reasoning_effort": self.azure.reasoning_effort or "",
             }
         return out
+
+    def _embed_requests(self) -> int:
+        """
+        Most requests the first meaning search can use: every row, one batch at a time.
+
+        An upper bound, since pool rows without a valid NPI are not embedded.
+        """
+        batch = self.azure.embed_batch if self.azure is not None else EMBED_BATCH
+        return -(-(len(self.registry) + len(self.pool)) // batch)
+
+    def approaches(self) -> list[dict[str, Any]]:
+        """
+        ``rules_table``, worked out on the first call and kept.
+
+        It builds four matchers over the whole data set, which takes a while on a real
+        registry, so the page asks for it separately and the lock keeps two page loads
+        from building it twice.
+        """
+        with self._approaches_lock:
+            if self._approaches is None:
+                self._approaches = self.rules_table()
+            return self._approaches
 
     def records(self) -> list[dict[str, Any]]:
         """Every test record with what the rules decided about it."""
@@ -616,6 +641,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, self.state.status())
         elif url.path == "/api/records":
             self._json(200, self.state.records())
+        elif url.path == "/api/approaches":
+            self._json(200, self.state.approaches())
         elif url.path in {"/api/review", "/api/rules"}:
             record = parse_qs(url.query).get("record", [""])[0]
             try:

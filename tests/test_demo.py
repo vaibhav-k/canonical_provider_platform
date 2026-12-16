@@ -627,3 +627,97 @@ def test_two_page_requests_at_once_embed_the_reference_rows_only_once() -> None:
         thread.join()
     # One request for the reference rows, then one for each of the two records.
     assert client.embed_calls == 3
+
+
+# -- numbers the page used to hard-code -------------------------------------------
+
+
+def test_the_rule_approaches_are_worked_out_once_and_cached() -> None:
+    state = _state()
+    first = state.approaches()
+    assert first[0]["approach"] == "registry"
+    assert first[0]["records"] == 2
+    assert state.approaches() is first
+
+
+def test_the_server_sends_the_approach_table(running: Any) -> None:
+    port, _ = running
+    status, text = _call(port, "GET", "/api/approaches")
+    assert status == 200
+    rows = json.loads(text)
+    assert {"approach", "records", "coverage", "correct_rate", "wrong_rate"} <= set(
+        rows[0]
+    )
+
+
+def test_status_estimates_the_first_meaning_search_cost() -> None:
+    state = _state()
+    rows = len(state.registry) + len(state.pool)
+    assert state.status()["settings"]["embed_requests"] == -(-rows // 256)
+
+
+PAIR_SCRIPT = """
+const fs = require('fs');
+global.window = global;
+eval(fs.readFileSync(process.argv[1] + '/data.js', 'utf8'));
+require(process.argv[1] + '/engine.js');
+const E = global.NPIEngine;
+E.setTables(global.NPI_DATA);
+const pairs = JSON.parse(fs.readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify(pairs.map(([a, b]) => {
+  const out = E.scorePair(E.prepare(a), E.prepare(b));
+  return {score: out.final, swapped: out.swapped};
+})));
+"""
+
+MESSY_PAIRS = [
+    (
+        {"first_name": "Robert", "last_name": "Patel"},
+        {"first_name": "Patel", "last_name": "Robert"},
+    ),
+    (
+        {"first_name": "", "last_name": "Patel, Robert"},
+        {"first_name": "Robert", "last_name": "Patel"},
+    ),
+    (
+        {
+            "first_name": "Robert",
+            "last_name": "Patel",
+            "specialty": "Internal Medicine",
+        },
+        {
+            "first_name": "Robert",
+            "last_name": "Patel",
+            "specialty": "Internal Medicine, Cardiovascular Disease",
+        },
+    ),
+    (
+        {"first_name": "José", "last_name": "García"},
+        {"first_name": "Jose", "last_name": "Garcia"},
+    ),
+    (
+        {"first_name": "Robert", "last_name": "Patel"},
+        {"first_name": "Maria", "last_name": "Lopez"},
+    ),
+]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_page_engine_scores_messy_pairs_like_python() -> None:
+    from npifinder.normalize import prepare
+    from npifinder.scoring import pair_score_plus
+
+    base = {"address": "12 Oak St", "city": "Dallas", "state": "TX", "zip": "75001"}
+    pairs = [({**base, **a}, {**base, **b}) for a, b in MESSY_PAIRS]
+    done = subprocess.run(  # noqa: S603  (fixed script and our own site folder)
+        [shutil.which("node") or "node", "-e", PAIR_SCRIPT, str(SITE)],
+        input=json.dumps(pairs),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    scores = json.loads(done.stdout)
+    for (a, b), got in zip(pairs, scores, strict=True):
+        ra, rb = (prepare(pd.DataFrame([x]))[0] for x in (a, b))
+        assert got["score"] == pytest.approx(pair_score_plus(ra, rb), abs=1e-9), (a, b)
+    assert [s["swapped"] for s in scores] == [True, False, False, False, False]

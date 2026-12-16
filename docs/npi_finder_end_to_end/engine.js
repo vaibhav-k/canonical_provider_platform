@@ -14,7 +14,7 @@
 
   /* ---------- normalisation ---------- */
   const text = (v) => (v === null || v === undefined || (typeof v === 'number' && Number.isNaN(v))) ? '' : String(v);
-  const asciiFold = (s) => s.normalize('NFKD').replace(/[^\x00-\x7F]/g, '');
+  const asciiFold = (s) => s.normalize('NFKD').replace(/\P{ASCII}/gu, '');
   const normName = (v) => asciiFold(text(v)).toLowerCase().replace(/[^a-z]/g, '');
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const canonicalFirst = (v) => { const n = normName(v); return has(D.nicknames, n) ? D.nicknames[n] : n; };
@@ -64,28 +64,38 @@
   }
 
   /* ---------- string similarity (rapidfuzz equivalents) ---------- */
-  function jaro(s1, s2) {
+  /* Which characters of each string have a partner within the match window. */
+  function matchFlags(s1, s2) {
     const l1 = s1.length, l2 = s2.length;
-    if (!l1 && !l2) return 1;
-    if (!l1 || !l2) return 0;
     const bound = Math.max(0, Math.floor(Math.max(l1, l2) / 2) - 1);
     const m1 = new Array(l1).fill(false), m2 = new Array(l2).fill(false);
     let matches = 0;
     for (let i = 0; i < l1; i++) {
       const lo = Math.max(0, i - bound), hi = Math.min(l2 - 1, i + bound);
       for (let j = lo; j <= hi; j++) {
-        if (!m2[j] && s1[i] === s2[j]) { m1[i] = m2[j] = true; matches++; break; }
+        if (!m2[j] && s1[i] === s2[j]) { m1[i] = true; m2[j] = true; matches++; break; }
       }
     }
-    if (!matches) return 0;
+    return { m1, m2, matches };
+  }
+  /* Half the number of matched characters that appear in a different order. */
+  function transpositions(s1, s2, m1, m2) {
     let k = 0, trans = 0;
-    for (let i = 0; i < l1; i++) {
+    for (let i = 0; i < s1.length; i++) {
       if (!m1[i]) continue;
       while (!m2[k]) k++;
       if (s1[i] !== s2[k]) trans++;
       k++;
     }
-    trans = Math.floor(trans / 2);
+    return Math.floor(trans / 2);
+  }
+  function jaro(s1, s2) {
+    const l1 = s1.length, l2 = s2.length;
+    if (!l1 && !l2) return 1;
+    if (!l1 || !l2) return 0;
+    const { m1, m2, matches } = matchFlags(s1, s2);
+    if (!matches) return 0;
+    const trans = transpositions(s1, s2, m1, m2);
     return (matches / l1 + matches / l2 + (matches - trans) / matches) / 3;
   }
   function jaroWinkler(s1, s2) {
@@ -138,6 +148,11 @@
   }
 
   /* ---------- field comparisons ---------- */
+  /* 1 when equal, 0 when not, null when either side is blank. */
+  function equalOrNull(x, y) {
+    if (!x || !y) return null;
+    return x === y ? 1.0 : 0.0;
+  }
   const COMPARE = {
     last: (a, b) => (!a.last || !b.last) ? null : jaroWinkler(a.last, b.last),
     first: (a, b) => {
@@ -157,13 +172,13 @@
       if (a.phone === b.phone) return 1.0;
       return levenshtein(a.phone, b.phone) <= 2 ? 0.7 : 0.0;
     },
-    suffix: (a, b) => (!a.suffix || !b.suffix) ? null : (a.suffix === b.suffix ? 1.0 : 0.0),
+    suffix: (a, b) => equalOrNull(a.suffix, b.suffix),
     specialty: (a, b) => {
       if (!a.specialty || !b.specialty) return null;
       if (a.specialty === b.specialty) return 1.0;
       return a.specialty.split(',')[0].trim() === b.specialty.split(',')[0].trim() ? 0.8 : 0.0;
     },
-    zip: (a, b) => (!a.zip || !b.zip) ? null : (a.zip === b.zip ? 1.0 : 0.0),
+    zip: (a, b) => equalOrNull(a.zip, b.zip),
   };
 
   /* A few systems store the surname in the first-name field; swap only when that is what makes the names agree. */
@@ -177,9 +192,6 @@
     return (first !== null && last !== null && Math.min(first, last) >= SWAP_AGREEMENT) ? swapped : a;
   }
 
-  function hardConflict(a, b) {
-    return ['suffix', 'middle'].some((f) => a[f] && b[f] && a[f] !== b[f]);
-  }
   function mean(sims, fields) {
     const present = fields.filter((f) => sims[f] !== null);
     let total = 0, weight = 0;
@@ -194,29 +206,36 @@
     return v.length > 0 && !placeAgrees(s) && Math.max(...v) < 0.5;
   }
 
+  /* The suffix or middle initial that both records state and that differ, if any. */
+  function vetoField(a, b) {
+    return ['suffix', 'middle'].find((f) => a[f] && b[f] && a[f] !== b[f]) || null;
+  }
+  /* A move or a rename that would explain a low plain score, with the score it gives. */
+  function explainChange(sims) {
+    if (placeConflicts(sims) && nameAgrees(sims)) return { kind: 'moved', explained: mean(sims, NAME_FIELDS) };
+    if (nameConflicts(sims) && placeAgrees(sims)) {
+      const others = [...NAME_FIELDS, ...LOCATION_FIELDS].filter((f) => f !== 'last');
+      return { kind: 'renamed', explained: mean(sims, others) };
+    }
+    return null;
+  }
+
   /* Full explanation of one pair, ending in the same number as pair_score_plus. */
   function scorePair(a0, b) {
     const a = alignNames(a0, b);
     const sims = {};
     for (const f of FIELD_ORDER) sims[f] = COMPARE[f](a, b);
-    let total = 0, weightSum = 0;
-    for (const f of FIELD_ORDER) if (sims[f] !== null) { total += WEIGHTS[f] * sims[f]; weightSum += WEIGHTS[f]; }
-    const plain = weightSum ? total / weightSum : 0;
-    const out = { sims, plain, weightSum, vetoed: false, veto: null, change: null, final: plain, rule: 'plain' };
-    for (const f of ['suffix', 'middle']) {
-      if (a[f] && b[f] && a[f] !== b[f]) { out.vetoed = true; out.veto = f; out.final = 0; out.rule = 'veto'; return out; }
-    }
-    if (sims.specialty !== null && sims.specialty <= 0) { out.rule = 'specialty-differs'; return out; }
-    let kind = null, explained = null;
-    if (placeConflicts(sims) && nameAgrees(sims)) { kind = 'moved'; explained = mean(sims, NAME_FIELDS); }
-    else if (nameConflicts(sims) && placeAgrees(sims)) {
-      kind = 'renamed';
-      explained = mean(sims, [...NAME_FIELDS, ...LOCATION_FIELDS].filter((f) => f !== 'last'));
-    }
-    if (kind === null) return out;
-    const capped = Math.min(EXPLAINED_CHANGE_CAP, explained);
-    out.change = { kind, explained, capped };
-    if (capped > plain) { out.final = capped; out.rule = kind; } else { out.rule = 'plain-higher'; }
+    const plain = mean(sims, FIELD_ORDER);
+    const weightSum = FIELD_ORDER.filter((f) => sims[f] !== null).reduce((sum, f) => sum + WEIGHTS[f], 0);
+    const out = { sims, plain, weightSum, vetoed: false, veto: null, change: null, final: plain, rule: 'plain', swapped: a !== a0 };
+    const veto = vetoField(a, b);
+    if (veto) return Object.assign(out, { vetoed: true, veto, final: 0, rule: 'veto' });
+    if (sims.specialty !== null && sims.specialty <= 0) return Object.assign(out, { rule: 'specialty-differs' });
+    const change = explainChange(sims);
+    if (change === null) return out;
+    const capped = Math.min(EXPLAINED_CHANGE_CAP, change.explained);
+    out.change = { kind: change.kind, explained: change.explained, capped };
+    if (capped > plain) { out.final = capped; out.rule = change.kind; } else { out.rule = 'plain-higher'; }
     return out;
   }
   const pairScorePlus = (a, b) => scorePair(a, b).final;
@@ -232,6 +251,13 @@
   }
   const sameState = (a, b) => !(a.state && b.state && a.state !== b.state);
 
+  /* Higher score first; equal scores in NPI order, so the result never depends on row order. */
+  function byScoreThenNpi(a, b) {
+    if (b.score !== a.score) return b.score - a.score;
+    if (a.npi === b.npi) return 0;
+    return a.npi < b.npi ? -1 : 1;
+  }
+
   class Reference {
     /* totalRows: how many rows the whole reference holds, when ``rows`` is only the
        part of it that shares a clue with the record (the live app sends just that). */
@@ -242,30 +268,41 @@
       this.index = new Map();
       this.rows.forEach((r, i) => {
         for (const [, , k] of blockingKeys(r)) {
-          let list = this.index.get(k); if (!list) this.index.set(k, list = []); list.push(i);
+          if (!this.index.has(k)) this.index.set(k, []);
+          this.index.get(k).push(i);
         }
       });
     }
-    /* Everything one record goes through against this reference. */
-    run(record) {
-      const found = new Map(); // position -> set of clue kinds
+    /* Rows sharing a clue with the record: position -> set of clue kinds. */
+    cluesFor(record) {
+      const found = new Map();
       for (const [kind, , k] of blockingKeys(record)) {
         for (const i of this.index.get(k) || []) {
           if (!found.has(i)) found.set(i, new Set());
           found.get(i).add(kind);
         }
       }
-      const positions = [...found.keys()].sort((x, y) => x - y);
-      const inState = positions.filter((i) => sameState(record, this.rows[i]));
-      const bestByNpi = new Map();
-      for (const i of inState) {
-        const detail = scorePair(record, this.rows[i]);
-        const cur = bestByNpi.get(this.rows[i].npi);
+      return found;
+    }
+    /* The best-scoring row of each provider, among the rows in ``positions``. */
+    bestPerNpi(record, positions, found) {
+      const best = new Map();
+      for (const i of positions) {
+        const row = this.rows[i];
+        const detail = scorePair(record, row);
+        const cur = best.get(row.npi);
         if (!cur || detail.final > cur.score) {
-          bestByNpi.set(this.rows[i].npi, { npi: this.rows[i].npi, score: detail.final, row: this.rows[i], detail, clues: [...found.get(i)] });
+          best.set(row.npi, { npi: row.npi, score: detail.final, row, detail, clues: [...found.get(i)] });
         }
       }
-      const ranked = [...bestByNpi.values()].sort((a, b) => (b.score - a.score) || (a.npi < b.npi ? -1 : a.npi > b.npi ? 1 : 0));
+      return best;
+    }
+    /* Everything one record goes through against this reference. */
+    run(record) {
+      const found = this.cluesFor(record);
+      const positions = [...found.keys()].sort((x, y) => x - y);
+      const inState = positions.filter((i) => sameState(record, this.rows[i]));
+      const ranked = [...this.bestPerNpi(record, inState, found).values()].sort(byScoreThenNpi);
       const best = ranked[0] || null;
       const runnerUp = ranked.length > 1 ? ranked[1].score : 0;
       return {
@@ -288,7 +325,7 @@
     const totals = [...support.entries()].map(([npi, scores]) => ({
       npi, scores, agree: scores.length,
       total: Math.min(1.0, Math.max(...scores) + AGREEMENT_BONUS * (scores.length - 1)),
-    })).sort((a, b) => (b.total - a.total) || (a.npi < b.npi ? -1 : 1));
+    })).sort((a, b) => byScoreThenNpi({ score: a.total, npi: a.npi }, { score: b.total, npi: b.npi }));
     const top = totals[0], runnerUp = totals.length > 1 ? totals[1].total : 0;
     const backing = Math.min(...margins.get(top.npi));
     return { npi: top.npi, score: top.total, margin: Math.min(top.total - runnerUp, backing), totals, backing, lead: top.total - runnerUp };
