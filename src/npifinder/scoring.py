@@ -22,7 +22,7 @@ from collections.abc import Callable, Sequence
 from rapidfuzz import fuzz
 from rapidfuzz.distance import JaroWinkler, Levenshtein
 
-from .normalize import Row
+from .normalize import NICKNAMES, Row
 
 # One field comparison: a similarity from 0 to 1, or None if either side is missing.
 Comparator = Callable[[Row, Row], float | None]
@@ -103,6 +103,24 @@ def suffix_similarity(a: Row, b: Row) -> float | None:
     return 1.0 if a["suffix"] == b["suffix"] else 0.0  # Sr and Jr are different people
 
 
+def specialty_similarity(a: Row, b: Row) -> float | None:
+    """
+    Specialty agreement: equal scores 1.0, a broader label of the same field 0.8.
+
+    Source systems often write only the classification ("Internal Medicine") where the
+    registry has the full name ("Internal Medicine, Cardiovascular Disease"). Those
+    agree in part. Different classifications score 0, which is still taken as evidence
+    of two different people.
+    """
+    if not a["specialty"] or not b["specialty"]:
+        return None
+    if a["specialty"] == b["specialty"]:
+        return 1.0
+    if a["specialty"].split(",")[0].strip() == b["specialty"].split(",")[0].strip():
+        return 0.8
+    return 0.0
+
+
 def equality(field: str) -> Comparator:
     """Build a comparator scoring 1.0 when ``field`` is equal and 0 when it is not."""
 
@@ -121,9 +139,38 @@ COMPARATORS: dict[str, Comparator] = {
     "street": street_similarity,
     "phone": phone_similarity,
     "suffix": suffix_similarity,
-    "specialty": equality("specialty"),
+    "specialty": specialty_similarity,
     "zip": equality("zip"),
 }
+
+# Both names must agree this closely, swapped, for a swap to be assumed.
+SWAP_AGREEMENT = 0.9
+# The surname as written must be this unlike the other record's for a swap to count.
+SWAP_DISAGREEMENT = 0.8
+
+
+def align_names(a: Row, b: Row) -> Row:
+    """
+    Return ``a``, with first and last name swapped if that is what makes it match ``b``.
+
+    A few systems store the surname in the first-name field. The swap is assumed only
+    when the names as written disagree and both agree closely once swapped.
+    """
+    if not (a["first_raw"] and a["last"] and b["first_raw"] and b["last"]):
+        return a
+    direct = last_similarity(a, b)
+    if direct is None or direct >= SWAP_DISAGREEMENT:
+        return a
+    swapped = {
+        **a,
+        "first_raw": a["last"],
+        "first": NICKNAMES.get(a["last"], a["last"]),
+        "last": a["first_raw"],
+    }
+    first, last = first_similarity(swapped, b), last_similarity(swapped, b)
+    if first is not None and last is not None and min(first, last) >= SWAP_AGREEMENT:
+        return swapped
+    return a
 
 
 def pair_score(a: Row, b: Row, weights: dict[str, float] | None = None) -> float:
@@ -138,6 +185,7 @@ def pair_score(a: Row, b: Row, weights: dict[str, float] | None = None) -> float
         A score from 0 to 1, or 0 if the records share no comparable field.
     """
     weights = weights or WEIGHTS
+    a = align_names(a, b)
     total = weight_sum = 0.0
     for field, compare in COMPARATORS.items():
         similarity = compare(a, b)
@@ -259,6 +307,7 @@ def pair_score_plus(
     weights = weights or WEIGHTS
     if vetoes and has_hard_conflict(a, b):
         return 0.0
+    a = align_names(a, b)
     base = pair_score(a, b, weights)
     if not explain_changes:
         return base

@@ -55,6 +55,31 @@ def decide(
     return out
 
 
+def flag_deactivated(decided: pd.DataFrame, registry: pd.DataFrame) -> pd.DataFrame:
+    """
+    Mark the answers that point at a deactivated NPI.
+
+    A deactivated NPI is still the provider's number, so the answer is not wrong, but
+    whoever uses it needs to know: the record should go to review, not straight in.
+    The registry's ``status`` column says which NPIs are deactivated; without one,
+    nothing is flagged.
+
+    Args:
+        decided: Output of ``decide``.
+        registry: The NPI registry, with ``npi`` and optionally ``status``.
+
+    Returns:
+        A copy of ``decided`` with a boolean ``npi_deactivated`` column added.
+    """
+    out = decided.copy()
+    gone: set[str] = set()
+    if "status" in registry.columns:
+        mask = registry["status"].astype(str) == "deactivated"
+        gone = set(registry.loc[mask, "npi"].astype(str))
+    out["npi_deactivated"] = out["decided_npi"].astype(str).isin(gone)
+    return out
+
+
 def metrics(
     decided: pd.DataFrame, answer_key: pd.DataFrame, by: str | None = None
 ) -> pd.DataFrame:
@@ -68,6 +93,8 @@ def metrics(
     * precision: correct share of the records given an NPI
     * correct_rate: correct share of all records
     * wrong_rate: wrong NPIs as a share of all records (the costly error)
+    * deactivated: how many answers carry a deactivated NPI (only when ``decided`` has
+      the ``npi_deactivated`` column from ``flag_deactivated``)
 
     Args:
         decided: Output of ``decide``.
@@ -104,6 +131,9 @@ def metrics(
         assigned = int(frame["assigned"].to_numpy().sum())
         correct = int(frame["correct"].to_numpy().sum())
         wrong = int(frame["wrong"].to_numpy().sum())
+        extra: dict[str, object] = {}
+        if "npi_deactivated" in frame.columns:
+            extra["deactivated"] = int(frame["npi_deactivated"].to_numpy().sum())
         rows.append(
             {
                 "group": "all" if label is None else label,
@@ -112,6 +142,7 @@ def metrics(
                 "precision": correct / assigned if assigned else float("nan"),
                 "correct_rate": correct / n,
                 "wrong_rate": wrong / n,
+                **extra,
             }
         )
     return pd.DataFrame(rows)

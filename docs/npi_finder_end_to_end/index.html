@@ -421,7 +421,7 @@ function paintFunnel() {
 
 /* ---------- step 1: one record through the rules ---------- */
 const FIELDS = [["last", "Last name"], ["first", "First name"], ["street", "Street"], ["phone", "Phone"], ["suffix", "Jr / Sr"], ["specialty", "Specialty"], ["zip", "ZIP"]];
-const CLUE = {last3: "same state, same start of surname", initials: "same state and initials", phone: "same phone number", address: "same house number and ZIP"};
+const CLUE = {last3: "same state, same start of surname", initials: "same state and initials (either order)", phone: "same phone number", address: "same house number and ZIP"};
 const RULE_TEXT = {plain: "Plain weighted comparison.", veto: "Vetoed: a different Jr/Sr or middle initial means a different person.",
   "specialty-differs": "Specialty differs, so no change of address or name is allowed to explain the gap.",
   moved: "Looks like the same provider who moved: the name agrees and only the place differs, so the score uses the name evidence (capped at 0.90).",

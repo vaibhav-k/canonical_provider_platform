@@ -28,7 +28,7 @@ import random
 import re
 import string
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -69,6 +69,25 @@ class SynthError(ValueError):
     """The registry cannot be turned into a dataset."""
 
 
+_TIER_SHARES = (
+    "name_swap_share",
+    "name_combined_share",
+    "accent_share",
+    "broad_specialty_share",
+    "blank_city_share",
+)
+
+
+def _tiers(a: float, b: float, c: float) -> Callable[[], dict[str, float]]:
+    """A default for a per-tier share: the values for tiers A, B and C."""
+    return lambda: {"A": a, "B": b, "C": c}
+
+
+def _chance(share: float, rng: random.Random) -> bool:
+    """True with probability ``share``; draws nothing when the share is zero."""
+    return share > 0.0 and rng.random() < share
+
+
 @dataclass(frozen=True)
 class NoiseLevels:
     """
@@ -88,6 +107,15 @@ class NoiseLevels:
         name_change_share: Share of providers who also appear under an old surname.
         old_address_share: For a mover, the share of records at the old address.
         old_name_share: For a surname change, the share of records under the old name.
+        name_swap_share: By tier, the share of records with first and last name swapped.
+        name_combined_share: By tier, the share that hold "Last, First" in the
+            last-name field and nothing in the first-name field.
+        accent_share: By tier, the share with an accent added to a name.
+        broad_specialty_share: By tier, the share that give only the broad specialty
+            (the part before the comma) where the registry has the full name.
+        blank_city_share: By tier, the share with no city.
+        hyphen_drop_share: In tiers B and C, the share of hyphenated surnames written
+            with the first part only.
     """
 
     systems: int = 60
@@ -105,6 +133,16 @@ class NoiseLevels:
     name_change_share: float = 0.03
     old_address_share: float = 0.35
     old_name_share: float = 0.45
+    name_swap_share: dict[str, float] = field(default_factory=_tiers(0.0, 0.01, 0.03))
+    name_combined_share: dict[str, float] = field(
+        default_factory=_tiers(0.0, 0.01, 0.03)
+    )
+    accent_share: dict[str, float] = field(default_factory=_tiers(0.0, 0.03, 0.05))
+    broad_specialty_share: dict[str, float] = field(
+        default_factory=_tiers(0.0, 0.15, 0.25)
+    )
+    blank_city_share: dict[str, float] = field(default_factory=_tiers(0.0, 0.0, 0.05))
+    hyphen_drop_share: float = 0.25
 
     def __post_init__(self) -> None:
         """Reject values that cannot be used, naming the field."""
@@ -115,8 +153,15 @@ class NoiseLevels:
             "name_change_share",
             "old_address_share",
             "old_name_share",
+            "hyphen_drop_share",
         ):
             if not 0.0 <= getattr(self, name) <= 1.0:
+                raise SynthError(f"{name} must be between 0 and 1")
+        for name in _TIER_SHARES:
+            shares: dict[str, float] = getattr(self, name)
+            if set(shares) != set(self.tier_weights):
+                raise SynthError(f"{name} needs the same tiers as tier_weights")
+            if not all(0.0 <= v <= 1.0 for v in shares.values()):
                 raise SynthError(f"{name} must be between 0 and 1")
         if set(self.npi_present) != set(self.tier_weights):
             raise SynthError("npi_present needs the same tiers as tier_weights")
@@ -244,9 +289,23 @@ def _last_name(
     last = person.row["last_name"]
     if person.prev_last and rng.random() < noise.old_name_share:
         return person.prev_last
+    if tier != "A" and "-" in last and _chance(noise.hyphen_drop_share, rng):
+        return last.split("-")[0]
     if tier != "A" and not person.prev_last and rng.random() < 0.05:
         return _typo(last, rng)
     return last
+
+
+_ACCENTS = {"a": "á", "e": "é", "i": "í", "o": "ó", "u": "ú"}
+
+
+def _accent(text: str, rng: random.Random) -> str:
+    """Put an accent on one vowel of ``text`` (unchanged if it has none)."""
+    spots = [i for i, c in enumerate(text) if c.lower() in _ACCENTS and c.islower()]
+    if not spots:
+        return text
+    i = rng.choice(spots)
+    return text[:i] + _ACCENTS[text[i]] + text[i + 1 :]
 
 
 def _credential(credential: str, tier: str, rng: random.Random) -> str:
@@ -265,7 +324,9 @@ def _zip_code(code: str, tier: str, rng: random.Random) -> str:
     return code
 
 
-def _address_fields(site: Row, tier: str, rng: random.Random) -> Row:
+def _address_fields(
+    site: Row, tier: str, noise: NoiseLevels, rng: random.Random
+) -> Row:
     """Street, suite, city, ZIP and phone of one site, written for a tier."""
     street = site["practice_address"]
     if tier != "A" and rng.random() >= 0.5:
@@ -275,6 +336,8 @@ def _address_fields(site: Row, tier: str, rng: random.Random) -> Row:
     city = site["city"]
     if tier == "C" and rng.random() >= 0.95:
         city = city.upper()
+    if _chance(noise.blank_city_share[tier], rng):
+        city = ""
     keep_suite = tier == "A" or rng.random() < 0.7
     return {
         "address": street,
@@ -294,13 +357,25 @@ def _name_fields(
     keep_suffix = tier == "A" or rng.random() < 0.6
     value = 0.3 if tier == "B" else 0
     keep_middle = rng.random() < (0.7 if tier == "A" else value)
-    return {
+    names = {
         "first_name": _first_name(row["first_name"], tier, rng),
         "middle_name": row["middle_name"] if keep_middle else "",
         "last_name": _last_name(person, tier, noise, rng),
         "suffix": row["suffix"] if keep_suffix else "",
         "credential": _credential(row["credential"], tier, rng),
     }
+    if _chance(noise.accent_share[tier], rng):
+        key = rng.choice(["first_name", "last_name"])
+        names[key] = _accent(names[key], rng)
+    if _chance(noise.name_combined_share[tier], rng):
+        names["last_name"] = f"{names['last_name']}, {names['first_name']}"
+        names["first_name"] = ""
+    elif _chance(noise.name_swap_share[tier], rng):
+        names["first_name"], names["last_name"] = (
+            names["last_name"],
+            names["first_name"],
+        )
+    return names
 
 
 def _npi_field(
@@ -449,6 +524,8 @@ def _one_record(
     source, tier = system
     npi, status = _npi_field(person, tier, everyone, noise, rng)
     specialty = person.row["specialty"] if tier != "C" or rng.random() < 0.8 else ""
+    if _chance(noise.broad_specialty_share[tier], rng):
+        specialty = specialty.split(",")[0].strip()
     record: Row = {
         "record_id": "",
         "source_system": source,
@@ -456,7 +533,7 @@ def _one_record(
         "npi": npi,
         **_name_fields(person, tier, noise, rng),
         "specialty": specialty,
-        **_address_fields(_site_for(person, noise, rng), tier, rng),
+        **_address_fields(_site_for(person, noise, rng), tier, noise, rng),
         "source_date": _source_date(rng),
     }
     return record, status

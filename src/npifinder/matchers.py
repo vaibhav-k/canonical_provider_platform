@@ -64,14 +64,16 @@ def _blocking_keys(row: Row) -> list[tuple[str, ...]]:
 
     Comparing a record with every reference row would be far too slow. Two rows are
     only compared if they share at least one key: same state and first three letters
-    of the surname; same state and both initials; same phone; or same ZIP and house
+    of the surname; same state and both initials, in either order (a few systems
+    swap the first and last name); same phone; or same ZIP and house
     number. A provider whose records share none of these will not be found.
     """
     keys: list[tuple[str, ...]] = []
     if row["state"] and len(row["last"]) >= 3:
         keys.append(("last3", row["state"], row["last"][:3]))
     if row["state"] and row["last"] and row["first_raw"]:
-        keys.append(("initials", row["state"], row["last"][0], row["first_raw"][0]))
+        both = "".join(sorted(row["last"][0] + row["first_raw"][0]))
+        keys.append(("initials", row["state"], both))
     if row["phone"]:
         keys.append(("phone", row["phone"]))
     if row["zip"] and row["number"]:

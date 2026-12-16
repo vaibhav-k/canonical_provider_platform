@@ -41,12 +41,22 @@
   function normZip(v) { const d = text(v).replace(/\D/g, ''); return d.length >= 5 ? d.slice(0, 5) : ''; }
 
   /* raw record: object with first_name, middle_name, last_name, suffix, specialty, address, zip, phone, state, record_id, npi */
+  /* "Last, First" kept in the last-name field with no first name: split it, as the Python does. */
+  function splitNames(first, last) {
+    const f = text(first), l = text(last);
+    if (!f.trim() && l.includes(',')) {
+      const i = l.indexOf(',');
+      return [l.slice(i + 1), l.slice(0, i)];
+    }
+    return [f, l];
+  }
   function prepare(r) {
     const street = normStreet(r.address);
+    const [firstName, lastName] = splitNames(r.first_name, r.last_name);
     return {
       record_id: text(r.record_id), npi: text(r.npi).trim(),
-      first_raw: normName(r.first_name), first: canonicalFirst(r.first_name),
-      last: normName(r.last_name), suffix: normSuffix(r.suffix),
+      first_raw: normName(firstName), first: canonicalFirst(firstName),
+      last: normName(lastName), suffix: normSuffix(r.suffix),
       middle: normName(r.middle_name).slice(0, 1),
       street, number: streetNumber(street), zip: normZip(r.zip), phone: normPhone(r.phone),
       specialty: text(r.specialty).trim().toLowerCase(), state: text(r.state).trim().toUpperCase(),
@@ -148,9 +158,24 @@
       return levenshtein(a.phone, b.phone) <= 2 ? 0.7 : 0.0;
     },
     suffix: (a, b) => (!a.suffix || !b.suffix) ? null : (a.suffix === b.suffix ? 1.0 : 0.0),
-    specialty: (a, b) => (!a.specialty || !b.specialty) ? null : (a.specialty === b.specialty ? 1.0 : 0.0),
+    specialty: (a, b) => {
+      if (!a.specialty || !b.specialty) return null;
+      if (a.specialty === b.specialty) return 1.0;
+      return a.specialty.split(',')[0].trim() === b.specialty.split(',')[0].trim() ? 0.8 : 0.0;
+    },
     zip: (a, b) => (!a.zip || !b.zip) ? null : (a.zip === b.zip ? 1.0 : 0.0),
   };
+
+  /* A few systems store the surname in the first-name field; swap only when that is what makes the names agree. */
+  const SWAP_AGREEMENT = 0.9, SWAP_DISAGREEMENT = 0.8;
+  function alignNames(a, b) {
+    if (!(a.first_raw && a.last && b.first_raw && b.last)) return a;
+    const direct = COMPARE.last(a, b);
+    if (direct === null || direct >= SWAP_DISAGREEMENT) return a;
+    const swapped = Object.assign({}, a, { first_raw: a.last, first: has(D.nicknames, a.last) ? D.nicknames[a.last] : a.last, last: a.first_raw });
+    const first = COMPARE.first(swapped, b), last = COMPARE.last(swapped, b);
+    return (first !== null && last !== null && Math.min(first, last) >= SWAP_AGREEMENT) ? swapped : a;
+  }
 
   function hardConflict(a, b) {
     return ['suffix', 'middle'].some((f) => a[f] && b[f] && a[f] !== b[f]);
@@ -170,7 +195,8 @@
   }
 
   /* Full explanation of one pair, ending in the same number as pair_score_plus. */
-  function scorePair(a, b) {
+  function scorePair(a0, b) {
+    const a = alignNames(a0, b);
     const sims = {};
     for (const f of FIELD_ORDER) sims[f] = COMPARE[f](a, b);
     let total = 0, weightSum = 0;
@@ -199,7 +225,7 @@
   function blockingKeys(row) {
     const keys = [];
     if (row.state && row.last.length >= 3) keys.push(['last3', 'same state and surname starting “' + row.last.slice(0, 3) + '”', 'last3|' + row.state + '|' + row.last.slice(0, 3)]);
-    if (row.state && row.last && row.first_raw) keys.push(['initials', 'same state and initials “' + row.first_raw[0] + '. ' + row.last[0] + '.”', 'initials|' + row.state + '|' + row.last[0] + '|' + row.first_raw[0]]);
+    if (row.state && row.last && row.first_raw) keys.push(['initials', 'same state and initials “' + row.first_raw[0] + '. ' + row.last[0] + '.” (either order)', 'initials|' + row.state + '|' + [row.last[0], row.first_raw[0]].sort().join('')]);
     if (row.phone) keys.push(['phone', 'same phone number', 'phone|' + row.phone]);
     if (row.zip && row.number) keys.push(['address', 'same ZIP and house number', 'address|' + row.zip + '|' + row.number]);
     return keys;

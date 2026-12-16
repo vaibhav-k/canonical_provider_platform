@@ -13,6 +13,7 @@ from .evaluate import (
     choose_operating_point,
     confidence_intervals,
     decide,
+    flag_deactivated,
     metrics,
     split_records,
     threshold_sweep,
@@ -48,7 +49,10 @@ def _fmt(df: pd.DataFrame) -> str:
 
 
 def _report(
-    raw: pd.DataFrame, answer_key: pd.DataFrame, args: argparse.Namespace
+    raw: pd.DataFrame,
+    answer_key: pd.DataFrame,
+    registry: pd.DataFrame,
+    args: argparse.Namespace,
 ) -> pd.DataFrame:
     """
     Print the metrics for one approach on one test file and return its decisions.
@@ -71,7 +75,7 @@ def _report(
         )
     else:
         print(f"threshold {threshold}, margin {min_margin}")
-    decided = decide(raw, threshold, min_margin)
+    decided = flag_deactivated(decide(raw, threshold, min_margin), registry)
     print(_fmt(metrics(decided, answer_key)))
     if args.slice_by:
         print(_fmt(metrics(decided, answer_key, by=args.slice_by)))
@@ -328,7 +332,7 @@ def main(argv: list[str] | None = None) -> None:
         for test_name, records in tests.items():
             raw = matcher.predict(records)
             print(f"\n== {approach} on {test_name}")
-            decided = _report(raw, data["answer_key"], args)
+            decided = _report(raw, data["answer_key"], registry, args)
             if args.output_dir:
                 args.output_dir.mkdir(parents=True, exist_ok=True)
                 decided.to_csv(

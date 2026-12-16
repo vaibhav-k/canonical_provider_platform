@@ -1,9 +1,10 @@
 """
 End-to-end checks on a small slice of the real NPPES registry.
 
-``tests/fixtures/nppes_registry_sample.csv`` holds 463 individual providers cut from
+``tests/fixtures/nppes_registry_sample.csv`` holds 473 individual providers cut from
 a real NPPES download: four Texas zip codes, so the slice keeps real shared addresses
-and real specialty names. The other tests build their data from ``factories``; these
+and real specialty names, plus five pairs of providers who share a name but practise
+elsewhere in Texas. The other tests build their data from ``factories``; these
 check that the whole path (generate records, match, score) also works on real
 registry rows, with sizes small enough to run in seconds.
 """
@@ -33,7 +34,7 @@ def test_the_slice_has_the_registry_layout_and_real_collisions(
     registry: pd.DataFrame,
 ) -> None:
     assert list(registry.columns) == REGISTRY_COLUMNS
-    assert len(registry) == 463
+    assert len(registry) == 473
     assert registry["npi"].is_unique
     assert registry["state"].eq("TX").all()
     shared = registry.groupby(registry["practice_address"].str.upper()).size()
@@ -50,7 +51,7 @@ def test_records_built_from_the_slice_are_seeded_and_cover_the_cases(
     assert len(one.hidden_npi_test) == 20
     assert len(one.no_npi_test) == 20
     cases = set(one.answer_key["case_type"]) | set(one.pool_truth["case_type"])
-    assert {"standard", "group_practice"} <= cases
+    assert {"standard", "group_practice", "same_name_diff_person"} <= cases
 
 
 def test_the_command_line_runs_on_the_slice(

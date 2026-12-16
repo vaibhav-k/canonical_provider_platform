@@ -329,6 +329,21 @@ def norm_zip(value: object) -> str:
     return digits[:5] if len(digits) >= 5 else ""
 
 
+def _split_names(first: object, last: object) -> tuple[str, str]:
+    """
+    The first and last name as written, undoing the "Last, First" one-field form.
+
+    Some systems keep the whole name in the last-name field and leave the first-name
+    field blank. A comma there, with nothing in the first-name field, marks that form.
+    A comma alongside a first name is left in the surname ("Patel, Jr").
+    """
+    first_text, last_text = _text(first), _text(last)
+    if not first_text.strip() and "," in last_text:
+        surname, _, given = last_text.partition(",")
+        return given, surname
+    return first_text, last_text
+
+
 def prepare(df: pd.DataFrame, address_col: str = "address") -> list[Row]:
     """
     Turn a table of records into the normalised rows that the scorers compare.
@@ -365,13 +380,16 @@ def prepare(df: pd.DataFrame, address_col: str = "address") -> list[Row]:
     for values in records:
         row = dict(zip(columns, values, strict=True))
         street = norm_street(row.get(address_col))
+        first_name, last_name = _split_names(
+            row.get("first_name"), row.get("last_name")
+        )
         rows.append(
             {
                 "record_id": _text(row.get("record_id")),
                 "npi": _text(row.get("npi")).strip(),
-                "first_raw": norm_name(row.get("first_name")),
-                "first": canonical_first(row.get("first_name")),
-                "last": norm_name(row.get("last_name")),
+                "first_raw": norm_name(first_name),
+                "first": canonical_first(first_name),
+                "last": norm_name(last_name),
                 "suffix": norm_suffix(row.get("suffix")),
                 "middle": norm_name(row.get("middle_name"))[:1],
                 "street": street,
