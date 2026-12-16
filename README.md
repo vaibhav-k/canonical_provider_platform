@@ -50,6 +50,9 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | `datacli.py` | The `npifinder-data` command (`build`, or its `nppes` and `synth` steps; see [Real registry data](#real-registry-data-nppes)) |
 | `reference/` | `nucc_taxonomy_26_1.csv`, the taxonomy-code-to-specialty list for `--taxonomy-map` |
 | `scripts/` | `check.py` (every gate) and `compare_fractions.py` (the same run at several registry sample sizes) |
+| `audit.py` | The audit trail of a run: one row per record (outcome, reason, run, registry fingerprint), a run summary, and `compare_runs` to flag drift against the previous run |
+| `review.py` | The review queue a person fills in, `apply_reviews` to check and apply it, the spot-check estimate of the wrong rate, and the labels file |
+| `reviewcli.py` | The `npifinder-review` command (`queue`, `apply`; see [Review and audit](#review-and-audit)) |
 | `demo.py` | The `npifinder-demo` command: a local server and page for the Azure OpenAI approaches (see [Local demo](#local-demo)) |
 | `cli.py` | The `npifinder` command |
 
@@ -86,6 +89,7 @@ The tests need no data folder, no network and no credentials: they run on tiny h
 | `test_cli.py` | Every command-line flag, end to end, including `--check-azure`, `--recall` and the Azure approaches against a stub |
 | `test_azure.py` | Settings, the budget, the SDK wrapper, the adjudicator (including `build_request` and `judge`), the embedding matcher |
 | `test_demo.py` | The demo's records and reviews, what it sends, the offline snapshot, startup, and the server's host, header and path checks, all against a stub. Also the rules walkthrough's data (`/api/rules`), a check that the page's own engine gives the Python answer for every record (runs only if `node` is installed), and that two simultaneous first requests embed the reference rows once |
+| `test_audit.py`, `test_review.py`, `test_reviewcli.py` | The audit rows, run summary and drift alerts; the review queue, checking and applying reviews, the spot-check estimate and labels; and the `npifinder-review` command end to end |
 | `test_nppes.py`, `test_synth.py`, `test_datacli.py` | The NPPES reader (filters, sampling, zip, missing columns, out-of-range sizes), the dataset generator (seeded, every provider case, the held-out sets) and the `npifinder-data` command |
 | `test_messy_cases.py` | The cases beyond plain noise: swapped, combined and accented names, a broader specialty label, a blank city, and answers that point at a deactivated NPI |
 | `test_nppes_fixture.py` | The whole path on `tests/fixtures/nppes_registry_sample.csv`, a 473-provider slice of the real NPPES registry (four Texas zip codes, so it keeps real shared addresses and specialty names, plus five pairs of same-name providers): records are seeded, and the command line runs on them |
@@ -263,6 +267,20 @@ Options: `--data-dir` (default `data`; reads `source_records.csv`, `npi_registry
 - It listens on 127.0.0.1 only, refuses any `Host` that is not localhost, and answers the endpoints that can spend requests (`POST /api/review`, `POST /api/meaning`) only when the `X-NPI-Demo: 1` header is present. The read-only endpoints are `GET /api/status`, `GET /api/records`, `GET /api/review?record=ID`, `GET /api/rules?record=ID` and `GET /api/approaches` (the rule-approach table for the loaded data, worked out once and cached). `POST /api/rules` does the same for a record you type in, and costs no model requests. Keys are never sent to the page.
 - Without the server, `index.html` still works as a preview: step 1 runs in the browser (its own copy of the matching code in `engine.js`, checked against the Python results; the page's script is `app.js`) and step 2 shows the real requests from `snapshot.js` with no replies. The preview's rule walkthrough uses the small sample baked into `data.js` (nothing in this repository regenerates it), so it can show only the records that sample holds and says so for any other id. The older single-purpose pages remain: `docs/npi_finder_explorer` (rules only, static) and `docs/npi_finder_azure_demo` (AI only).
 
+## Review and audit
+
+Records the app will not answer need a person, and every answer should be explainable later. `npifinder-review` does both with plain files:
+
+```powershell
+npifinder-review queue --data-dir data --records data/no_npi_test.csv --runs runs --spot-check 25
+npifinder-review apply runs/<run_id> runs/<run_id>/review_queue.csv --data-dir data
+```
+
+- `queue` matches the records with `ensemble-plus` and writes a folder `runs/<run_id>/` holding `manifest.json` (settings, package version and a fingerprint of the registry), `audit.csv` (one row per record: predicted NPI, score, margin, outcome and the reason it went to review: `low_score`, `low_margin`, `no_candidate` or `deactivated_npi`), `summary.json` and `review_queue.csv`. It prints an `ALERT` if the accepted share, the no-candidate share or the deactivated share moved by more than 5 points since the previous run in `runs/`.
+- Open `review_queue.csv` in a spreadsheet. Each row shows the record and up to three candidates with name and address. Fill in `chosen_npi` (an NPI from the registry, or `NONE` if the provider is not there), `reviewer` and optionally `note`. Leave `chosen_npi` blank to leave the record pending.
+- `--spot-check N` adds N randomly chosen answers the app accepted, marked `spot_check`. Confirm them by writing the proposed NPI, or correct them. `apply` then prints the wrong rate of accepted answers among those checked, with a 95% interval. It is the only figure here that is measured on real records, and it takes about 770 checks with none wrong for the interval to end below 0.5% (zero wrong in 600 still allows 0.6%).
+- `apply` checks every entry (valid NPI, in the registry, reviewer named) and lists all problems at once. It writes `final.csv` (the final NPI for each record, who decided it and how: `accepted`, `confirmed`, `overridden`, `matched`, `no_match` or `pending`) and adds the reviewed records to `labels.csv` (use `--labels` to keep one file across runs). Labels from the review queue are not a random sample, so use only the spot checks for the wrong-rate estimate; the labels are for checking and training later.
+
 ## Add your own approach
 
 Write a class with a `name` and a `predict(records)` method that returns the columns in `matchers.PREDICTION_COLUMNS` (`record_id`, `predicted_npi`, `score`, `margin`, `method`), register it in `pipeline.build_matcher`, and add its name to `APPROACHES`. To plug a trained scorer into the existing candidate search instead, pass a `scorer` (a function from a record and its candidates to one score each) to `ReferenceMatcher`; `learned.LearnedScorer` is an example. Candidates not yet tried include a Fellegi-Sunter model (for example Splink) and a better "not in the reference" check. The LLM adjudicator and embedding retrieval exist (see [Azure OpenAI](#azure-openai)); they have a first single-run measurement only.
@@ -274,6 +292,7 @@ Write a class with a `name` and a `predict(records)` method that returns the col
 - The matchers always pick a best candidate. When the true provider is in neither the registry nor the pool, the best candidate is a look-alike, and the system can only avoid a wrong merge by abstaining. `ensemble-guarded` is a first attempt at detecting this. At a 0.95 threshold it makes about 40% fewer wrong merges than ensemble-plus at the harsh stress level (0.80% against 1.38%), but no fewer at the realistic level (0.94% against 0.90%), and both are above the 0.5% target there. At 0.85 it gains little at the realistic level. On clean data it makes wrong merges where the rules make none, and it is trained on degradations that are guesses.
 - `ensemble-llm` is measured on three seeds at two thresholds and `embedding` on one clean-data run (see [Azure OpenAI](#azure-openai)). The adjudicator can only help where the true provider is among the candidates, and it cannot fix a wrong merge caused by the true provider being absent from both references.
 - Weights and blocking keys are hand-set, not learned.
+- Only the primary practice location of each provider is matched. NPPES lists secondary locations in a separate file (`pl_pfile_*.csv`) that the reader does not use, so a record at a provider's second office may not find them. Two different people with the same name at one address are told apart only by the margin: the app answers neither and leaves both for review.
 - Matching is record against reference. It does not cluster providers or keep IDs stable between runs.
 - The synthetic test is easier than real life in two ways: the registry holds every true provider with clean details, and each hidden-NPI record's provider has at least one other record with a valid NPI in the pool. Real NPPES data and real pools will score lower.
 - A deactivated NPI is still matched, but the answer is flagged: the results table gains a `deactivated` column that counts answers pointing at an NPI whose registry `status` is `deactivated`, and `flag_deactivated` adds an `npi_deactivated` column to the decisions (also written by `--output-dir`). Those answers should go to review. The monthly NPPES file holds almost no deactivated providers (the 5% sample used here has none), so this stays at 0 unless the registry has them.

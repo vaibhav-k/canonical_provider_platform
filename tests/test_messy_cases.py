@@ -238,3 +238,22 @@ def test_metrics_count_the_answers_that_need_review() -> None:
     key = pd.DataFrame({"record_id": ["r1"], "true_npi": ["1111111112"]})
     assert metrics(flagged, key)["deactivated"].tolist() == [1]
     assert "deactivated" not in metrics(decided, key).columns
+
+
+# ------------------------------------------------- learned and abstain features
+
+
+def test_the_learned_features_see_swapped_names_as_the_same_person() -> None:
+    from npifinder.learned import pair_features
+
+    straight = row(first_name="Robert", last_name="Patel")
+    swapped = row(first_name="Patel", last_name="Robert")
+    assert pair_features(straight, swapped) == pair_features(straight, straight)
+
+
+def test_the_abstainevidence_counts_swapped_names_as_agreeing() -> None:
+    from npifinder.abstain import evidence
+
+    straight = row(first_name="Robert", last_name="Patel")
+    swapped = row(first_name="Patel", last_name="Robert")
+    assert evidence(swapped, straight) == evidence(straight, straight)

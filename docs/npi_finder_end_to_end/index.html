@@ -279,9 +279,9 @@ footer{padding:34px 0;border-top:1px solid var(--line);color:var(--muted);font-s
     <p class="lead">A web page cannot safely hold an Azure key, so the live version is a small server on your computer. It reuses the app's own code, signs in with your <span class="mono">.env</span> (or <span class="mono">az login</span>) and answers only to this computer.</p>
     <div class="grid g2 mt">
       <div><div class="cmd">pip install -e ".[azure]"
-copy .env.example .env      # then fill in your endpoint and deployments
-npifinder --check-azure     # optional: test the connection
-npifinder-demo              # opens this page, live</div>
+copy .env.example .env   # then fill in your endpoint and deployments
+npifinder --check-azure  # optional: test the connection
+npifinder-demo           # opens this page, live</div>
         <p class="muted small mt2">Add <span class="mono">--port 9000</span> to change the port, <span class="mono">--no-browser</span> to skip opening one.</p></div>
       <div class="card"><h3>Safeguards</h3>
         <ul class="tight">
@@ -294,7 +294,10 @@ npifinder-demo              # opens this page, live</div>
   </div>
 </section>
 </main>
-<footer><div class="wrap">The source records are synthetic. Numbers on this page come from the app's own code run on <span class="mono">data/no_npi_test.csv</span>; the results table in <span class="mono">docs/results.md</span> explains them in depth.</div></footer>
+<footer><div class="wrap">
+  <p><b>Which data is real?</b> The registry the app matches against is real NPPES data (when built with <span class="mono">npifinder-data build</span>). The records being matched are real providers with their NPI hidden and their details deliberately damaged (typos, swapped names, broad specialties), so the right answer is known. The pool of other known records is synthetic, and so is the offline preview sample on this page.</p>
+  <p>Scores come from the app's own code. AI answers come from your Azure deployment when connected. Accuracy here shows how well the app handles these damage types; it is not a measure on Perspecta's own data. Details are in <span class="mono">docs/results.md</span>.</p>
+</div></footer>
 
 <script src="data.js"></script>
 <script src="engine.js"></script>

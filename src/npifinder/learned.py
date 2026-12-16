@@ -30,7 +30,7 @@ from sklearn.linear_model import LogisticRegression
 from .matchers import BlockIndex, registry_reference, same_state
 from .normalize import Row, prepare
 from .npi import is_valid_npi
-from .scoring import COMPARATORS, rule_scorer
+from .scoring import COMPARATORS, align_names, rule_scorer
 
 # The classifiers on offer: logistic regression, or gradient-boosted trees.
 ModelName = Literal["logreg", "gbm"]
@@ -47,9 +47,13 @@ def pair_features(a: Row, b: Row) -> list[float]:
     similarity (0 when a side is missing) and a flag that is 1 when it was missing.
     The flag lets the model tell "no information" apart from "clearly different".
 
+    A record whose first and last names were swapped is compared the way the rule
+    scorer does, with the names put right first (see ``scoring.align_names``).
+
     Returns:
         A list of ``2 * len(COMPARATORS)`` numbers, each between 0 and 1.
     """
+    a = align_names(a, b)
     values: list[float] = []
     for compare in COMPARATORS.values():
         similarity = compare(a, b)

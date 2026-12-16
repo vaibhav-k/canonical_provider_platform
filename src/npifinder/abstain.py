@@ -38,7 +38,7 @@ from .matchers import (
 )
 from .normalize import Row, prepare
 from .npi import is_valid_npi
-from .scoring import COMPARATORS, WEIGHTS
+from .scoring import COMPARATORS, WEIGHTS, align_names
 from .stress import PRESETS, as_dicts, rows_to_frame, stress_data
 
 # What the classifier sees for each record, in this order.
@@ -62,10 +62,11 @@ FEATURES = (
 TRAINING_LEVELS = ("none", "mild", "realistic", "harsh")
 
 
-def _evidence(record: Row, reference: Row | None) -> tuple[float, float]:
+def evidence(record: Row, reference: Row | None) -> tuple[float, float]:
     """Return the weight of the comparable fields and how many agree (>= 0.9)."""
     if reference is None:
         return 0.0, 0.0
+    record = align_names(record, reference)
     weight = agreeing = 0.0
     for field, compare in COMPARATORS.items():
         similarity = compare(record, reference)
@@ -108,7 +109,7 @@ class Signals:
             reg_npi, reg_score, reg_margin = reg[rid]
             pool_npi, pool_score, pool_margin = pol[rid]
             record = rows[rid]
-            weight, agreeing = _evidence(record, self._by_npi.get(npi))
+            weight, agreeing = evidence(record, self._by_npi.get(npi))
             npis.append(npi)
             features.append(
                 [
