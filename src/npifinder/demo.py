@@ -33,6 +33,7 @@ import json
 import mimetypes
 import os
 import socket
+import threading
 import webbrowser
 from collections.abc import Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -49,6 +50,7 @@ from .evaluate import decide
 from .llm import AzureClient, BudgetedClient, BudgetExceededError
 from .matchers import (
     EnsemblePlus,
+    ReferenceMatcher,
     Row,
     ensemble_plus,
     prediction_lookup,
@@ -136,9 +138,11 @@ class DemoState:
             for r, n, c in zip(
                 answer_key["record_id"].tolist(),
                 answer_key["true_npi"].tolist(),
-                answer_key["case_type"].tolist()
-                if "case_type" in answer_key.columns
-                else [""] * len(answer_key),
+                (
+                    answer_key["case_type"].tolist()
+                    if "case_type" in answer_key.columns
+                    else [""] * len(answer_key)
+                ),
                 strict=True,
             )
         }
@@ -146,6 +150,7 @@ class DemoState:
             self._parts.ensemble.predict(pd.DataFrame(list(self._rows.values())))
         )
         self._meaning: EmbeddingMatcher | None = None
+        self._meaning_lock = threading.Lock()
         self._reference_rows = 0
 
     # -- what the rules decided ---------------------------------------------------
@@ -214,6 +219,52 @@ class DemoState:
                 }
             )
         return out
+
+    # -- the rules, one record at a time -------------------------------------------
+
+    @staticmethod
+    def _clue_table(
+        matcher: ReferenceMatcher, record: Mapping[str, str]
+    ) -> dict[str, Any]:
+        """The rows of one reference that share a clue with the record."""
+        rows = matcher.clue_rows(dict(record))
+        values: list[list[Any]] = rows.to_numpy(dtype=object).tolist()
+        return {
+            "totalRows": matcher.row_count,
+            "cols": [str(c) for c in rows.columns],
+            "rows": [[str(v) for v in row] for row in values],
+        }
+
+    def rule_data(
+        self, record_id: str | None = None, fields: Mapping[str, str] | None = None
+    ) -> dict[str, Any]:
+        """
+        What the page needs to walk one record through the rules, and no more.
+
+        The page runs the rules itself. Sending it the whole registry and pool would
+        be tens of megabytes, so this sends only the rows that share a clue with the
+        record, plus how many rows each side holds. The result is the same, because a
+        row that shares no clue is never scored.
+
+        Args:
+            record_id: A test record to look up; or
+            fields: Typed record fields.
+
+        Raises:
+            KeyError: ``record_id`` is not a test record.
+        """
+        frame, rid = self._frame(record_id, fields)
+        record = prepare(frame)[0]
+        first = frame.to_dict("records")[0]  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+        raw = {str(k): str(v) for k, v in first.items()}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+        if record_id is not None:
+            truth, case = self._answers.get(rid, ("", ""))
+            raw = {**self._rows[rid], "true_npi": truth, "case_type": case}
+        return {
+            "record": raw,
+            "registry": self._clue_table(self._parts.registry, record),
+            "pool": self._clue_table(self._parts.pool, record),
+        }
 
     # -- one record ---------------------------------------------------------------
 
@@ -429,15 +480,21 @@ class DemoState:
     # -- meaning search -----------------------------------------------------------
 
     def _matcher(self, client: BudgetedClient) -> EmbeddingMatcher:
-        """Embed the reference rows once (one request per batch) and keep them."""
-        if self._meaning is None:
-            reference = [
-                r for r in prepare(registry_reference(self.registry)) if r["npi"]
-            ]
-            reference += [r for r in prepare(self.pool) if is_valid_npi(r["npi"])]
-            self._reference_rows = len(reference)
-            self._meaning = EmbeddingMatcher(reference, client)
-        return self._meaning
+        """
+        Embed the reference rows once (one request per batch) and keep them.
+
+        The server answers each page request on its own thread, so the lock stops two
+        simultaneous first requests from both paying for the same embeddings.
+        """
+        with self._meaning_lock:
+            if self._meaning is None:
+                reference = [
+                    r for r in prepare(registry_reference(self.registry)) if r["npi"]
+                ]
+                reference += [r for r in prepare(self.pool) if is_valid_npi(r["npi"])]
+                self._reference_rows = len(reference)
+                self._meaning = EmbeddingMatcher(reference, client)
+            return self._meaning
 
     def meaning(
         self, record_id: str | None = None, fields: Mapping[str, str] | None = None
@@ -518,6 +575,8 @@ def _post(state: DemoState, path: str, body: dict[str, Any]) -> dict[str, Any] |
         return state.review(record, fields, ask=body.get("ask") is True)
     if path == "/api/meaning":
         return state.meaning(record, fields)
+    if path == "/api/rules":
+        return state.rule_data(record, fields)
     return None
 
 
@@ -557,10 +616,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, self.state.status())
         elif url.path == "/api/records":
             self._json(200, self.state.records())
-        elif url.path == "/api/review":
+        elif url.path in {"/api/review", "/api/rules"}:
             record = parse_qs(url.query).get("record", [""])[0]
             try:
-                self._json(200, self.state.review(record))
+                if url.path == "/api/rules":
+                    self._json(200, self.state.rule_data(record))
+                else:
+                    self._json(200, self.state.review(record))
             except KeyError:
                 self._json(404, {"error": "no such record"})
         elif url.path.startswith("/api/"):

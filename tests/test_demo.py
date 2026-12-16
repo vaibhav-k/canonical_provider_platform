@@ -8,7 +8,11 @@ the requests the demo would make can be checked exactly.
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import threading
+import time
+from collections.abc import Sequence
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
@@ -464,3 +468,162 @@ def test_each_record_the_page_lists_has_a_review_in_the_snapshot() -> None:
     state = _borderline_state(StubClient())
     snap = state.snapshot()
     assert set(snap["reviews"]) == {r["id"] for r in snap["records"]}
+
+
+# -- the rule walkthrough data ---------------------------------------------------
+
+
+def npis(table: dict[str, Any]) -> set[str]:
+    """The NPIs of the rows in one table of rule data."""
+    column = table["cols"].index("npi")
+    return {row[column] for row in table["rows"]}
+
+
+def test_rule_data_holds_only_the_rows_that_share_a_clue_with_the_record() -> None:
+    data = _state().rule_data(record_id="t1")
+    registry_npis = {
+        row[data["registry"]["cols"].index("npi")] for row in data["registry"]["rows"]
+    }
+    assert {VALID_NPI, JR_NPI} <= registry_npis
+    assert LOPEZ_NPI not in registry_npis
+    assert data["registry"]["totalRows"] == 3
+    assert data["pool"]["totalRows"] == 3
+    assert data["record"]["record_id"] == "t1"
+    assert data["record"]["true_npi"] == VALID_NPI
+
+
+def test_rule_data_for_a_record_nothing_matches_is_empty_but_counts_all_rows() -> None:
+    stranger = {"first_name": "Nobody", "last_name": "Zzzzz", "state": "OH"}
+    data = _state().rule_data(fields=stranger)
+    assert data["registry"]["rows"] == []
+    assert data["pool"]["rows"] == []
+    assert data["registry"]["totalRows"] == 3
+
+
+def test_rule_data_accepts_typed_fields() -> None:
+    fields = {"first_name": "Maria", "last_name": "Lopez", "state": "TX"}
+    data = _state().rule_data(fields=fields)
+    assert data["record"]["last_name"] == "Lopez"
+    assert data["record"]["record_id"] == "custom"
+    npis = {
+        row[data["registry"]["cols"].index("npi")] for row in data["registry"]["rows"]
+    }
+    assert LOPEZ_NPI in npis
+
+
+def test_rule_data_for_an_unknown_record_is_an_error() -> None:
+    with pytest.raises(KeyError):
+        _state().rule_data(record_id="nope")
+
+
+def test_the_server_sends_rule_data_for_a_record_and_for_typed_fields(
+    running: Any,
+) -> None:
+    port, _ = running
+    status, text = _call(port, "GET", "/api/rules?record=b1")
+    assert status == 200
+    assert json.loads(text)["record"]["record_id"] == "b1"
+    status, text = _call(port, "GET", "/api/rules?record=zzz")
+    assert status == 404
+    status, text = _call(
+        port,
+        "POST",
+        "/api/rules",
+        {"fields": {"last_name": "Patel", "state": "TX"}},
+        {"X-NPI-Demo": "1"},
+    )
+    assert status == 200
+    assert json.loads(text)["record"]["record_id"] == "custom"
+
+
+# -- the page's rules engine must agree with the Python matchers -----------------
+
+SITE = Path(__file__).resolve().parent.parent / "docs" / "npi_finder_end_to_end"
+
+PARITY_SCRIPT = """
+const fs = require('fs');
+global.window = global;
+eval(fs.readFileSync(process.argv[1] + '/data.js', 'utf8'));
+require(process.argv[1] + '/engine.js');
+const E = global.NPIEngine;
+E.setTables(global.NPI_DATA);
+const obj = (cols, row) => Object.fromEntries(cols.map((c, i) => [c, row[i]]));
+const items = JSON.parse(fs.readFileSync(0, 'utf8'));
+const out = items.map((d) => {
+  const reg = d.registry.rows.map((r) => obj(d.registry.cols, r));
+  const pool = d.pool.rows.map((r) => obj(d.pool.cols, r));
+  const totals = {registry: d.registry.totalRows, pool: d.pool.totalRows};
+  const m = E.buildMatcher(reg, pool, totals);
+  const res = m.predict(Object.assign({}, d.record, {npi: ''}));
+  const e = res.ensemble;
+  return {id: d.record.record_id, npi: e.npi, score: e.score, margin: e.margin,
+          totalRows: [res.registry.totalRows, res.pool.totalRows]};
+});
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_page_engine_on_rule_data_gives_the_python_answer() -> None:
+    from factories import make_registry
+
+    from npifinder.synth import synthesize
+
+    data = synthesize(make_registry(300), seed=2, hidden=30, no_npi=20, pairs=10)
+    tests = pd.DataFrame(
+        data.hidden_npi_test.to_dict("records")  # pyright: ignore[reportUnknownMemberType]
+        + data.no_npi_test.to_dict("records")  # pyright: ignore[reportUnknownMemberType]
+    )
+    state = DemoState(
+        registry=data.npi_registry,
+        pool=data.source_records,
+        tests=tests,
+        answer_key=data.answer_key,
+        settings=AdjudicatorSettings(),
+        client=None,
+    )
+    ids = tests["record_id"].tolist()
+    payload = [state.rule_data(record_id=i) for i in ids]
+    node = shutil.which("node") or "node"
+    done = subprocess.run(  # noqa: S603  (fixed script and our own site folder)
+        [node, "-e", PARITY_SCRIPT, str(SITE)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    served = {row["id"]: row for row in state.records()}
+    for item in json.loads(done.stdout):
+        npi, score, margin = (served[item["id"]][k] for k in ("npi", "score", "margin"))
+        assert item["npi"] == npi, item["id"]
+        assert item["score"] == pytest.approx(score, abs=1e-4), item["id"]
+        assert item["margin"] == pytest.approx(margin, abs=1e-4), item["id"]
+        assert item["totalRows"][0] > 0
+
+
+class _SlowEmbedClient(StubClient):
+    """A model service whose embedding requests take long enough to overlap."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.embed_calls = 0
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        self.embed_calls += 1
+        time.sleep(0.2)
+        return super().embed(texts)
+
+
+def test_two_page_requests_at_once_embed_the_reference_rows_only_once() -> None:
+    client = _SlowEmbedClient()
+    state = _state(client)
+    threads = [
+        threading.Thread(target=state.meaning, kwargs={"record_id": "t1"})
+        for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    # One request for the reference rows, then one for each of the two records.
+    assert client.embed_calls == 3

@@ -142,9 +142,31 @@ class ReferenceMatcher:
                 hand-weighted rule scorer.
         """
         self.name = name
-        self._rows = [r for r in prepare(reference, address_col) if r["npi"]]
+        prepared = prepare(reference, address_col)
+        self._kept = [i for i, row in enumerate(prepared) if row["npi"]]
+        self._rows = [prepared[i] for i in self._kept]
+        self._source = reference
         self._blocks = BlockIndex(self._rows)
         self._scorer = scorer or rule_scorer(weights)
+
+    @property
+    def row_count(self) -> int:
+        """How many reference rows carry an NPI and can be matched against."""
+        return len(self._rows)
+
+    def clue_rows(self, record: Row) -> pd.DataFrame:
+        """
+        The reference rows that share a blocking key with ``record``, as given.
+
+        These are exactly the rows ``_ranked`` goes on to score (before the state
+        check), in the reference's own columns and order. A page that wants to show or
+        re-run the scoring needs these and nothing else from a large reference.
+
+        Args:
+            record: A normalised record, as returned by ``prepare``.
+        """
+        positions = [self._kept[i] for i in self._blocks.candidates(record)]
+        return self._source.take(positions)  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
 
     def _ranked(self, record: Row) -> list[tuple[str, float, Row]]:
         """

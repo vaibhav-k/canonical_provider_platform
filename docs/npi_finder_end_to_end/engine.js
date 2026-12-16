@@ -207,9 +207,12 @@
   const sameState = (a, b) => !(a.state && b.state && a.state !== b.state);
 
   class Reference {
-    constructor(name, rows) {
+    /* totalRows: how many rows the whole reference holds, when ``rows`` is only the
+       part of it that shares a clue with the record (the live app sends just that). */
+    constructor(name, rows, totalRows) {
       this.name = name;
       this.rows = rows.filter((r) => r.npi);
+      this.totalRows = totalRows === undefined ? this.rows.length : totalRows;
       this.index = new Map();
       this.rows.forEach((r, i) => {
         for (const [, , k] of blockingKeys(r)) {
@@ -240,7 +243,7 @@
       const best = ranked[0] || null;
       const runnerUp = ranked.length > 1 ? ranked[1].score : 0;
       return {
-        totalRows: this.rows.length, sharedClue: positions.length, sameStateCount: inState.length,
+        totalRows: this.totalRows, sharedClue: positions.length, sameStateCount: inState.length,
         npiCount: ranked.length, ranked,
         npi: best ? best.npi : '', score: best ? best.score : 0, margin: best ? best.score - runnerUp : 0,
       };
@@ -267,10 +270,11 @@
 
   const decide = (p, threshold, minMargin) => !!(p.npi && p.score >= threshold && p.margin >= minMargin);
 
-  function buildMatcher(registryRows, poolRows) {
+  function buildMatcher(registryRows, poolRows, totals) {
     const withRaw = (r) => { const p = prepare(r); p.raw = r; return p; };
-    const registry = new Reference('registry', registryRows.map(withRaw));
-    const pool = new Reference('pool', poolRows.map(withRaw));
+    const t = totals || {};
+    const registry = new Reference('registry', registryRows.map(withRaw), t.registry);
+    const pool = new Reference('pool', poolRows.map(withRaw), t.pool);
     return {
       registry, pool,
       predict(raw) {

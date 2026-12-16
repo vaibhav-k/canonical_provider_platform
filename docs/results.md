@@ -1,6 +1,6 @@
 # Understanding the results
 
-This page explains what `npifinder` reports, what the numbers on the synthetic data mean, and how far to trust them. All figures come from the default run (`npifinder`, threshold 0.85, margin 0.03) on the synthetic dataset. They show how the approaches compare. They are not a forecast for real Perspecta data. The main results, threshold sweep, learned-matcher and stress tables were regenerated on 16 December 2026 (Python 3.13, pandas 3.1.2, scikit-learn 1.10, rapidfuzz 3.14) and the figures here match that run. The tie-order, case-type and recall tables were re-run the same day and match.
+This page explains what `npifinder` reports, what the numbers on the synthetic data mean, and how far to trust them. All figures come from the default run (`npifinder`, threshold 0.85, margin 0.03) on the synthetic dataset. They show how the approaches compare. They are not a forecast for real Perspecta data. The main results, threshold sweep, learned-matcher and stress tables were regenerated on 16 December 2026 (Python 3.13, pandas 3.1.2, scikit-learn 1.10, rapidfuzz 3.14) and the figures here match that run. The tie-order, case-type and recall tables were re-run the same day and match. All tables that can run offline were run again after one provider's surname was changed in the demo data (Margaret K Reddy, NPI 2314295496, is now Margaret K Reynolds in the registry, the pool and the no-NPI test file). That moved some no-NPI figures by one record (0.3 points); the figures below are from the new run. The Azure tables need live deployments and were measured before the change, so they have not been re-run: on the same data their ensemble-plus no-NPI column would be up to 0.3 points higher.
 
 ## What is being tested
 
@@ -51,11 +51,11 @@ The tool keeps the NPI only if the score is at least `--threshold` (0.85) and th
 | registry | hidden_npi | 95.3% | 100% | 95.3% | 0.0% |
 | registry | no_npi | 93.0% | 100% | 93.0% | 0.0% |
 | pool | hidden_npi | 93.2% | 100% | 93.2% | 0.0% |
-| pool | no_npi | 77.3% | 96.6% | 74.7% | 2.7% |
+| pool | no_npi | 77.7% | 96.6% | 75.0% | 2.7% |
 | ensemble | hidden_npi | 96.0% | 100% | 96.0% | 0.0% |
-| ensemble | no_npi | 91.7% | 100% | 91.7% | 0.0% |
+| ensemble | no_npi | 92.0% | 100% | 92.0% | 0.0% |
 | ensemble-plus | hidden_npi | 97.3% | 100% | 97.3% | 0.0% |
-| ensemble-plus | no_npi | 93.3% | 100% | 93.3% | 0.0% |
+| ensemble-plus | no_npi | 93.7% | 100% | 93.7% | 0.0% |
 | ensemble-guarded | hidden_npi | 99.3% | 98.7% | 98.0% | 1.3% |
 | ensemble-guarded | no_npi | 96.0% | 99.3% | 95.3% | 0.7% |
 
@@ -63,7 +63,7 @@ The learned matchers are in [their own section](#learned-matchers). `ensemble-gu
 
 What to take from it:
 
-1. **ensemble-plus is the best of the rule-based approaches, and made no wrong merges on either test.** It answers more records than the plain ensemble (97.3% vs 96.0% on hidden-NPI, 93.3% vs 91.7% on no-NPI).
+1. **ensemble-plus is the best of the rule-based approaches, and made no wrong merges on either test.** It answers more records than the plain ensemble (97.3% vs 96.0% on hidden-NPI, 93.7% vs 92.0% on no-NPI).
 2. **The registry alone is almost as good in this data.** It gets 93.0% on no-NPI with no errors. That is because the synthetic registry is clean and complete. Do not expect this on real NPPES data, where the pool and the ensemble should matter more.
 3. **Pool alone is risky on records with no NPI.** It leaves almost a quarter of them blank and gets 2.7% of all records wrong. It copies from other records, and messy records have fewer clean partners.
 4. **The no-NPI test is somewhat harder.** Every approach scores lower on it than on hidden-NPI. The gap is small here, so do not expect it to stay small on real data.
@@ -78,10 +78,10 @@ Step (2) has a choice in it. With `margin_rule="max"`, one confident backing mat
 
 | Ensemble | margin_rule | hidden_npi correct / wrong | no_npi correct / wrong |
 | --- | --- | --- | --- |
-| ensemble | max | 96.0% / 0.0% | 93.3% / 0.7% |
-| ensemble | min | 96.0% / 0.0% | 91.7% / 0.0% |
-| ensemble-plus | max | 97.3% / 0.0% | 95.0% / 0.7% |
-| ensemble-plus | min | 97.3% / 0.0% | 93.3% / 0.0% |
+| ensemble | max | 96.0% / 0.0% | 93.7% / 0.7% |
+| ensemble | min | 96.0% / 0.0% | 92.0% / 0.0% |
+| ensemble-plus | max | 97.3% / 0.0% | 95.3% / 0.7% |
+| ensemble-plus | min | 97.3% / 0.0% | 93.7% / 0.0% |
 
 "max" gains 1.6 points of coverage on no-NPI and costs 2 wrong merges out of 300, which is over the SOW's 0.5% target. The documented results use "min". This is the choice to revisit when you know the real cost of a missed match against a wrong merge.
 
@@ -110,7 +110,7 @@ Splitting the plain ensemble and ensemble-plus by the kind of record (`--slice c
 
 | Case type | ensemble | ensemble-plus |
 | --- | --- | --- |
-| standard | 99.1% / 98.7% | 99.1% / 98.7% |
+| standard | 99.1% / 99.4% | 99.1% / 99.4% |
 | same name, different person | 100% / 100% | 100% / 100% |
 | group practice (shared address and phone) | 97.0% / 92.7% | 99.0% / 93.9% |
 | name change | 94.1% / 77.8% | 100% / 77.8% |
@@ -125,7 +125,7 @@ The groups are small (9 to 23 records for the hard cases), so one record moves a
 
 ## The threshold
 
-`npifinder --sweep` reruns the decision at several thresholds. For ensemble-plus, moving the threshold from 0.75 to 0.95 changes the no-NPI correct rate from 93.7% to 91.0%, and the wrong rate stays at 0.0%. The margin rule does most of the work of keeping errors down. For pool alone on the no-NPI test, a higher threshold helps clearly: the wrong rate falls from 3.3% at 0.75 to 1.0% at 0.95, at the cost of coverage (79.3% to 71.0%).
+`npifinder --sweep` reruns the decision at several thresholds. For ensemble-plus, moving the threshold from 0.75 to 0.95 changes the no-NPI correct rate from 94.0% to 91.3%, and the wrong rate stays at 0.0%. The margin rule does most of the work of keeping errors down. For pool alone on the no-NPI test, a higher threshold helps clearly: the wrong rate falls from 3.3% at 0.75 to 1.0% at 0.95, at the cost of coverage (79.3% to 71.0%).
 
 When you run this on real data, choose the threshold from this trade-off, using a labelled sample that was not used to build the matcher.
 
@@ -158,16 +158,16 @@ Results at the default threshold and margin:
 
 | Approach | Model | hidden_npi correct / wrong | no_npi correct / wrong |
 | --- | --- | --- | --- |
-| ensemble (rules) | - | 96.0% / 0.0% | 91.7% / 0.0% |
-| ensemble-plus (rules) | - | 97.3% / 0.0% | 93.3% / 0.0% |
+| ensemble (rules) | - | 96.0% / 0.0% | 92.0% / 0.0% |
+| ensemble-plus (rules) | - | 97.3% / 0.0% | 93.7% / 0.0% |
 | ml-labelled | logreg | 94.3% / 1.3% | 87.3% / 0.7% |
-| ml-labelled | gbm | 90.0% / 1.0% | 81.3% / 1.3% |
-| ml-distant | logreg | 95.8% / 0.0% | 90.3% / 0.0% |
-| ml-distant | gbm | 95.5% / 0.0% | 91.3% / 0.3% |
+| ml-labelled | gbm | 90.0% / 1.0% | 81.3% / 1.7% |
+| ml-distant | logreg | 95.8% / 0.0% | 90.7% / 0.0% |
+| ml-distant | gbm | 96.3% / 1.0% | 92.0% / 0.7% |
 
 What to take from it:
 
-1. **No learned matcher beats the rule-based ones.** The best, ml-distant with logistic regression, is level with the plain ensemble on hidden-NPI and about 1.4 points lower on no-NPI. It is 1.5 to 3 points below ensemble-plus. The tree model trained on the 500 labelled pairs makes wrong merges (1.0% on hidden-NPI, 1.3% on no-NPI), which is above the 0.5% target; trained on records that already have an NPI it makes 0.0% and 0.3%.
+1. **No learned matcher beats the rule-based ones.** The best, ml-distant with logistic regression, is level with the plain ensemble on hidden-NPI and about 1.3 points lower on no-NPI. It is 1.5 to 3 points below ensemble-plus. The tree model trained on the 500 labelled pairs makes wrong merges (1.0% on hidden-NPI, 1.7% on no-NPI), which is above the 0.5% target. Trained on records that already have an NPI, logistic regression makes none, but the tree model makes 1.0% and 0.7%.
 2. **500 labelled pairs are not enough here.** ml-labelled is the weakest in every row. It sees few examples of each hard case, and the 500 pairs are a sample of hard cases rather than of the whole population.
 3. **Learning from records that already have an NPI works better than learning from 500 pairs.** ml-distant had thousands of training pairs for free. The risk is that those records are the easy 9-10% of the data, so the model may not learn the hard cases well.
 4. **Trees are less safe than logistic regression at this data size.** More flexible models give more confident scores on borderline pairs, which is the wrong direction when a wrong merge costs more than a missed match.
@@ -193,11 +193,11 @@ Correct rate, hidden_npi / no_npi:
 | Approach | none | mild | realistic | harsh |
 | --- | --- | --- | --- | --- |
 | registry | 95.3% / 93.0% | 85.6% / 84.1% | 72.4% / 70.2% | 54.3% / 54.0% |
-| pool | 93.2% / 74.7% | 84.7% / 67.6% | 65.9% / 52.6% | 48.2% / 36.3% |
-| ensemble | 96.0% / 91.7% | 94.4% / 90.0% | 88.8% / 80.9% | 74.3% / 68.6% |
-| ensemble-plus | 97.3% / 93.3% | 96.4% / 92.3% | 92.4% / 84.9% | 80.7% / 72.2% |
-| ml-labelled | 94.3% / 87.3% | 83.8% / 76.4% | 63.9% / 54.2% | 41.3% / 36.4% |
-| ml-distant | 95.8% / 90.3% | 85.8% / 78.9% | 65.0% / 56.4% | 42.5% / 37.9% |
+| pool | 93.2% / 75.0% | 84.7% / 67.8% | 65.9% / 52.9% | 48.2% / 36.4% |
+| ensemble | 96.0% / 92.0% | 94.4% / 90.2% | 88.8% / 81.2% | 74.3% / 68.6% |
+| ensemble-plus | 97.3% / 93.7% | 96.4% / 92.5% | 92.4% / 85.2% | 80.7% / 72.3% |
+| ml-labelled | 94.3% / 87.3% | 83.8% / 76.4% | 63.9% / 54.3% | 41.3% / 36.4% |
+| ml-distant | 95.8% / 90.7% | 85.8% / 79.1% | 65.0% / 56.7% | 42.5% / 37.9% |
 
 Wrong rate, hidden_npi / no_npi:
 
@@ -228,16 +228,16 @@ Mean of seeds 0, 1, and 2 over both test files (700 records, weighted by record 
 
 | Level | ensemble-plus, threshold 0.85 | ensemble-plus, threshold 0.95 | guarded, threshold 0.85 | guarded, threshold 0.95 |
 | --- | --- | --- | --- | --- |
-| none | 95.6% / 0.00% | 94.6% / 0.00% | 96.8% / 1.04% | 92.9% / 0.87% |
-| mild | 94.7% / 0.29% | 92.3% / 0.14% | 95.0% / 1.01% | 90.7% / 0.66% |
-| realistic | 89.2% / 1.48% | 82.6% / 0.90% | 89.2% / 1.34% | 84.2% / 0.94% |
-| harsh | 77.1% / 3.11% | 66.0% / 1.38% | 76.4% / 1.88% | 66.0% / 0.80% |
+| none | 95.8% / 0.00% | 94.7% / 0.00% | 96.8% / 1.04% | 92.0% / 0.87% |
+| mild | 94.8% / 0.29% | 92.3% / 0.14% | 95.1% / 0.95% | 91.8% / 0.36% |
+| realistic | 89.3% / 1.48% | 82.7% / 0.90% | 89.3% / 1.40% | 84.3% / 0.67% |
+| harsh | 77.1% / 3.11% | 66.1% / 1.38% | 76.3% / 1.83% | 66.4% / 0.79% |
 
 What to take from it:
 
-1. **It helps only under heavy degradation.** At the harsh level and a 0.95 threshold guarded makes about 40% fewer wrong merges than ensemble-plus (0.80% against 1.38%) at the same correct rate. At the realistic level it gains little: 0.94% against 0.90% wrong at 0.95 (no gain, with a 1.6 point higher correct rate) and 1.34% against 1.48% at 0.85. At 0.85 and the harsh level the fewer wrong merges (1.88% against 3.11%) come with 0.7 points less correct rate.
-2. **It does not reach the 0.5% target** at the realistic or harsh levels, and **it is worse on clean data**: 0.9% to 1.0% wrong merges where the rules make none, and up to 1.7 points lower correct rate at 0.95 (clean data). It learns a balance between the conditions it was trained on. When the real data is cleaner than the training mix, it will be over-cautious in some places and still make wrong merges in others; when it is messier, it will not be cautious enough.
-3. **The gain from not needing an answer key has a price.** An earlier experiment (not part of the command line) trained the classifier on half of the test records themselves and reached 0.4% wrong at 87.0% correct at the realistic level and a 0.95 threshold. The version here, which learns only from the pool, reaches 0.94% at 84.2%. Expect real-data results to fall short of the in-distribution numbers in the same way.
+1. **It helps mostly under heavy degradation.** At the harsh level and a 0.95 threshold guarded makes about 40% fewer wrong merges than ensemble-plus (0.79% against 1.38%) at the same correct rate. At the realistic level it gains less: 0.67% against 0.90% wrong at 0.95 (with a 1.6 point higher correct rate) and 1.40% against 1.48% at 0.85. At 0.85 and the harsh level the fewer wrong merges (1.83% against 3.11%) come with 0.8 points less correct rate.
+2. **It does not reach the 0.5% target** at the realistic or harsh levels, and **it is worse on clean data**: 0.9% to 1.0% wrong merges where the rules make none, and up to 2.7 points lower correct rate at 0.95 (clean data). It learns a balance between the conditions it was trained on. When the real data is cleaner than the training mix, it will be over-cautious in some places and still make wrong merges in others; when it is messier, it will not be cautious enough.
+3. **The gain from not needing an answer key has a price.** An earlier experiment (not part of the command line) trained the classifier on half of the test records themselves and reached 0.4% wrong at 87.0% correct at the realistic level and a 0.95 threshold. The version here, which learns only from the pool, reaches 0.67% at 84.3%. Expect real-data results to fall short of the in-distribution numbers in the same way.
 4. **What this does and does not show.** The training conditions are the stress levels, which are guesses. A classifier trained only on clean data was far worse, with wrong merges of 5% at the realistic level in one split, so the guesses matter. Real verified records, degraded in ways measured from real NPPES data, are the proper next step.
 
 ## Azure OpenAI approaches
@@ -283,7 +283,7 @@ The earlier draft prompt had the same strict rules (default to none, look-alike 
 | 0.90 | 84.0% / 0.0% | 69.7% / 0.7% |
 | 0.95 | 76.7% / 0.0% | 57.7% / 0.0% |
 
-On clean data it is below the rule ensembles (ensemble-plus: 97.3% and 93.3% with no wrong merges at 0.85), and its wrong merges fall only as coverage collapses. The embedding is useful for retrieval, finding candidates the blocking keys miss, not as a replacement scorer. It has not been run under `--stress`, which is where retrieval should matter.
+On clean data it is below the rule ensembles (ensemble-plus: 97.3% and 93.7% with no wrong merges at 0.85), and its wrong merges fall only as coverage collapses. The embedding is useful for retrieval, finding candidates the blocking keys miss, not as a replacement scorer. It has not been run under `--stress`, which is where retrieval should matter.
 
 **What to do with this:** the gain from `ensemble-llm` is small and consistent, and the shipped prompt does not add wrong merges. [Retrieval recall](#retrieval-recall) shows the candidates are not the limit on this data, so the next questions are why records with the true NPI in the top 3 are still rejected, and what the model's `medium` answers are worth at thresholds between 0.55 and 0.80.
 
@@ -294,24 +294,24 @@ Every approach chooses from a short list of candidates, so the list sets a ceili
 | Stress | Test | top 1 | top 3 | top 10 | ceiling |
 | --- | --- | --- | --- | --- | --- |
 | none | hidden_npi | 98.0 | 100.0 | 100.0 | 100.0 |
-| none | no_npi | 96.7 | 100.0 | 100.0 | 100.0 |
+| none | no_npi | 97.0 | 100.0 | 100.0 | 100.0 |
 | mild | hidden_npi | 97.6 | 99.5 | 99.5 | 99.8 |
-| mild | no_npi | 95.3 | 98.5 | 98.5 | 98.9 |
+| mild | no_npi | 95.5 | 98.5 | 98.5 | 98.9 |
 | realistic | hidden_npi | 93.8 | 95.6 | 95.6 | 95.8 |
-| realistic | no_npi | 88.4 | 92.2 | 92.2 | 92.6 |
+| realistic | no_npi | 88.8 | 92.2 | 92.2 | 92.6 |
 | harsh | hidden_npi | 82.8 | 84.9 | 84.9 | 85.2 |
-| harsh | no_npi | 76.1 | 79.4 | 79.5 | 80.7 |
+| harsh | no_npi | 76.2 | 79.4 | 79.5 | 80.7 |
 
 What this says about where the loss is:
 
 - **Retrieval is not the bottleneck on this data.** The top 3 reaches the ceiling to within 0.4 points everywhere except harsh no-NPI (1.1 points, about 3 records). A second retrieval source could recover at most those few records.
-- **The gap is between the top 1 and the top 3.** On realistic stress the true NPI is in the top 3 for 95.6% of hidden-NPI and 92.2% of no-NPI records, but first for only 93.8% and 88.4%. The 2 to 4 points between them are the records where ranking or judgement decides, which is what `ensemble-llm` works on.
+- **The gap is between the top 1 and the top 3.** On realistic stress the true NPI is in the top 3 for 95.6% of hidden-NPI and 92.2% of no-NPI records, but first for only 93.8% and 88.8%. The 2 to 4 points between them are the records where ranking or judgement decides, which is what `ensemble-llm` works on.
 - **Most of the remaining headroom on no-NPI is acceptance, not retrieval.** At threshold 0.85 `ensemble-llm` answers 86.2% of no-NPI records correctly, against 92.2% with the true NPI in the top 3 and 92.6% reachable. The next measurement is why those records are rejected or wrong (see `--slice case_type`).
 - **These figures are for the synthetic noise.** The stress levels typo and drop fields in simple ways. Real data may defeat blocking more often, which is when embedding retrieval would earn its cost. `npifinder --recall embedding --stress realistic` measures that on your deployment (embeddings deployment only, about 36 requests): it adds the embedding source and the two sources merged by alternating ranks, for the same number of candidates as one source. It has not been run on a live deployment yet.
 
 ## Confidence intervals
 
-`--intervals` adds 95% Wilson intervals for coverage, correct rate and wrong rate. On the clean data, ensemble-plus has a correct rate of 97.3% (95.1% to 98.5%) on hidden-NPI and 93.3% (89.9% to 95.6%) on no-NPI. The plain ensemble's intervals (93.6% to 97.5%, and 88.0% to 94.3%) overlap them. The two are compared on the same records, which makes the gap more reliable than the overlap suggests, but the gap is still 1 to 2 points on about 300 to 400 records.
+`--intervals` adds 95% Wilson intervals for coverage, correct rate and wrong rate. On the clean data, ensemble-plus has a correct rate of 97.3% (95.1% to 98.5%) on hidden-NPI and 93.7% (90.3% to 95.9%) on no-NPI. The plain ensemble's intervals (93.6% to 97.5%, and 88.4% to 94.6%) overlap them. The two are compared on the same records, which makes the gap more reliable than the overlap suggests, but the gap is still 1 to 2 points on about 300 to 400 records.
 
 Zero wrong merges in 400 records gives a 95% interval of 0% to 1.0% for the wrong rate; in 300 records it is 0% to 1.3%. Both reach above the SOW's 0.5% target. A clean "0.0%" on a test this size cannot show the target is met. It would take roughly 750 records with no errors for the interval to end at 0.5%.
 

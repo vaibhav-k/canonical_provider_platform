@@ -15,6 +15,7 @@ from typing import Any
 import pandas as pd
 
 from npifinder.llm import LLMError
+from npifinder.schema import REGISTRY_COLUMNS
 
 VALID_NPI = "1234567893"  # standard NPI check-digit example
 JR_NPI = "1000000004"  # Robert Patel Jr, who shares an address with VALID_NPI (Sr)
@@ -195,3 +196,47 @@ class StubClient:
                 vec[sum(ord(c) for c in text[i : i + 3]) % 64] += 1.0
             out.append(vec)
         return out
+
+
+# ---- a larger registry for the generator and data-command tests
+
+FIRSTS = ["Robert", "Maria", "Wei", "Priya", "Thomas", "Linda", "Omar", "Grace"]
+LASTS = [f"{chr(65 + i % 26)}{chr(97 + i // 26)}ton" for i in range(61)]
+STATES = ["TX", "OH", "GA"]
+
+
+def make_npi(body: int) -> str:
+    """A well-formed NPI whose first nine digits are ``1`` and ``body`` (8 digits)."""
+    digits = "80840" + f"1{body:08d}"
+    total = 0
+    for position, char in enumerate(reversed(digits)):
+        digit = int(char) * (2 if position % 2 == 0 else 1)
+        total += digit - 9 if digit > 9 else digit
+    return f"1{body:08d}{(10 - total % 10) % 10}"
+
+
+def make_registry(count: int = 400) -> pd.DataFrame:
+    """A registry with shared addresses, repeated names and a few deactivated rows."""
+    rows: list[dict[str, str]] = []
+    for i in range(count):
+        site = i // 3 if i % 4 == 0 else i  # every fourth provider shares a site
+        who = i - 1 if i % 50 == 1 else i  # every fiftieth repeats the name before
+        rows.append(
+            {
+                "npi": make_npi(1000 + i),
+                "first_name": FIRSTS[who % len(FIRSTS)],
+                "middle_name": "A" if i % 5 == 0 else "",
+                "last_name": LASTS[who * 7 % len(LASTS)],
+                "suffix": "Jr" if i % 40 == 0 else "",
+                "credential": "MD",
+                "specialty": ["Cardiology", "Pediatrics", "Podiatry"][i % 3],
+                "practice_address": f"{100 + site} Main Street",
+                "practice_suite": "Suite 200" if i % 2 else "",
+                "city": ["Houston", "Columbus", "Atlanta"][i % 3],
+                "state": STATES[i % 3],
+                "zip": f"{75000 + site % 900:05d}",
+                "phone": f"214-555-{site % 10000:04d}",
+                "status": "deactivated" if i % 33 == 0 else "active",
+            }
+        )
+    return pd.DataFrame(rows, columns=pd.Index(REGISTRY_COLUMNS), dtype=str)

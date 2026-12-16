@@ -326,11 +326,14 @@ const POOL = D.pool.rows.map(r => obj(D.pool.cols, r));
 const TEST = D.test.rows.map(r => obj(D.test.cols, r));
 const MATCH = E.buildMatcher(REG, POOL);
 const BY_ID = Object.fromEntries(TEST.map(t => [t.record_id, t]));
-const rulesOf = (raw) => MATCH.predict(Object.assign({}, raw, {npi: "", record_id: raw.record_id || "LIVE"}));
+/* The page's own rules engine runs on baked-in data when offline. When the server is
+   running, it sends only the rows that share a clue with the record (S.ruleMatch), so
+   the walk-through always uses the data the app was started with. */
+const rulesOf = (raw) => (S.ruleMatch || MATCH).predict(Object.assign({}, raw, {npi: "", record_id: raw.record_id || "LIVE"}));
 const heldBack = (res) => !E.decide(res.ensemble, E.THRESHOLD, E.MIN_MARGIN);
 
 /* ---------- state ---------- */
-const S = {live: false, status: null, records: [], ruleId: null, ruleRaw: null, custom: false, reveal: false,
+const S = {live: false, status: null, records: [], ruleId: null, ruleRaw: null, ruleMatch: null, custom: false, reveal: false,
   aiId: null, review: null, asking: false, batch: null, outcomes: {}, meaning: null, meaningBusy: false};
 
 async function api(path, body) {
@@ -430,9 +433,25 @@ function step(no, title, say, body, ai) {
 }
 const fullName = (r) => [r.first_name, r.middle_name, r.last_name, r.suffix].filter(Boolean).join(" ");
 
-function loadRule(id) {
-  const t = BY_ID[id];
-  S.ruleId = id; S.ruleRaw = Object.assign({}, t); S.custom = false; S.reveal = false; paintRule();
+const liveMatcher = (d) => E.buildMatcher(
+  d.registry.rows.map(r => obj(d.registry.cols, r)), d.pool.rows.map(r => obj(d.pool.cols, r)),
+  {registry: d.registry.totalRows, pool: d.pool.totalRows});
+const ruleNote = (msg) => $("#ruleSteps").replaceChildren(h("div", {class: "notice"}, msg));
+async function loadRule(id) {
+  S.ruleId = id; S.custom = false; S.reveal = false;
+  if (S.live) {
+    try {
+      const d = await api("/api/rules?record=" + encodeURIComponent(id));
+      if (S.ruleId !== id) return; // another record was picked while this one loaded
+      S.ruleMatch = liveMatcher(d); S.ruleRaw = d.record;
+    } catch (e) { ruleNote("Could not load this record from the app: " + e.message); return; }
+  } else if (BY_ID[id]) {
+    S.ruleMatch = null; S.ruleRaw = Object.assign({}, BY_ID[id]);
+  } else {
+    ruleNote("The offline page holds the step-by-step rules only for the records it was built with. Start the live app (npifinder-demo) to walk through " + id + ".");
+    return;
+  }
+  paintRule();
 }
 function paintRule() {
   const root = $("#ruleSteps"); root.replaceChildren();
@@ -724,9 +743,14 @@ function setupOwn() {
   const f = $("#ownForm");
   for (const [k, label] of OWN) f.append(h("label", {}, label, h("input", {name: k, autocomplete: "off"})));
   $("#ownBtn").onclick = () => $("#ownWrap").classList.toggle("hidden");
-  $("#ownGo").onclick = () => {
+  $("#ownGo").onclick = async () => {
     const raw = Object.assign({middle_name: "", record_id: "MINE"}, Object.fromEntries([...f.querySelectorAll("input")].map(i => [i.name, i.value.trim()])));
-    S.ruleRaw = raw; S.ruleId = null; S.custom = true; S.reveal = false; paintRule(); $("#ruleSteps").scrollIntoView({behavior: "smooth"});
+    S.ruleId = null; S.custom = true; S.reveal = false;
+    if (S.live) {
+      try { S.ruleMatch = liveMatcher(await api("/api/rules", {fields: raw})); }
+      catch (e) { ruleNote("Could not run your record: " + e.message); return; }
+    } else S.ruleMatch = null;
+    S.ruleRaw = raw; paintRule(); $("#ruleSteps").scrollIntoView({behavior: "smooth"});
   };
 }
 

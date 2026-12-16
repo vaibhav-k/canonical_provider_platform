@@ -44,6 +44,10 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | `recall.py` | Retrieval recall: how often the true NPI is among the top candidates, against the reachable ceiling |
 | `stress.py` | Degrades the registry, pool and test records (seeded) to test against messier data |
 | `pipeline.py` | `build_matcher` (approach name to matcher) and data loading |
+| `schema.py` | Column layouts of the CSV files (registry, source records, answer key, pairs), shared by the reader, the generator and the tests |
+| `nppes.py` | `read_nppes`: reads the public NPPES download (CSV or zip) into the `npi_registry.csv` layout, by state, sample or limit |
+| `synth.py` | `synthesize`: writes source records, the two test sets and the answer keys for any registry, seeded; `write_dataset` saves the seven CSVs |
+| `datacli.py` | The `npifinder-data` command (`nppes` and `synth` steps; see [Real registry data](#real-registry-data-nppes)) |
 | `demo.py` | The `npifinder-demo` command: a local server and page for the Azure OpenAI approaches (see [Local demo](#local-demo)) |
 | `cli.py` | The `npifinder` command |
 
@@ -98,6 +102,20 @@ Pylance picks up the same strict settings from `pyproject.toml`. Select the `.ve
 
 Put these CSVs in `data/` (they are git-ignored; the synthetic dataset zip contains them): `source_records.csv`, `npi_registry.csv`, `hidden_npi_test.csv`, `no_npi_test.csv` and `answer_key.csv`. `ml-labelled` also needs `labelled_pairs.csv`. Other files in the zip, such as `pool_truth.csv`, are not read. Use `--data-dir` to read from somewhere else.
 
+## Real registry data (NPPES)
+
+The registry can be the real one. Download the monthly "NPPES Data Dissemination" zip from CMS (the file is several GB), then:
+
+```powershell
+npifinder-data nppes NPPES_Data_Dissemination_<month>_<year>.zip registry.csv --states TX OH GA
+npifinder-data synth registry.csv data/ --seed 1
+npifinder --data-dir data/
+```
+
+`nppes` keeps individual providers (not organizations) with a valid NPI, a name and a US practice address, streams the file in chunks, and writes the `npi_registry.csv` layout. `--fraction`, `--limit` and `--seed` take a repeatable sample. NPPES carries taxonomy codes, not specialty names, so `specialty` holds the code unless you pass `--taxonomy-map` (a CSV with `code` and `specialty`). The column names come from the CMS data dictionary, and the reader names any it cannot find.
+
+`synth` writes the source records for any registry: 60 source systems in three quality tiers, movers, surname changes, wrong and mistyped NPIs, the two held-out test sets, the answer keys and labelled pairs. The noise levels are our guesses; the registry side is real, the records are not.
+
 ## Run
 
 ```powershell
@@ -124,11 +142,11 @@ For how to read these numbers, where each approach fails and why they are optimi
 | registry | hidden NPI | 95.3% | 100% | 0.0% |
 | registry | no NPI | 93.0% | 100% | 0.0% |
 | pool | hidden NPI | 93.2% | 100% | 0.0% |
-| pool | no NPI | 77.3% | 96.6% | 2.7% |
+| pool | no NPI | 77.7% | 96.6% | 2.7% |
 | ensemble | hidden NPI | 96.0% | 100% | 0.0% |
-| ensemble | no NPI | 91.7% | 100% | 0.0% |
+| ensemble | no NPI | 92.0% | 100% | 0.0% |
 | ensemble-plus | hidden NPI | 97.3% | 100% | 0.0% |
-| ensemble-plus | no NPI | 93.3% | 100% | 0.0% |
+| ensemble-plus | no NPI | 93.7% | 100% | 0.0% |
 | ensemble-guarded | hidden NPI | 99.3% | 98.7% | 1.3% |
 | ensemble-guarded | no NPI | 96.0% | 99.3% | 0.7% |
 | ml-distant (logreg) | hidden NPI | 95.8% | 100% | 0.0% |
@@ -202,7 +220,7 @@ What is sent: for each adjudicated record, its normalised name, street, ZIP, sta
 ```powershell
 npifinder-demo                       # serves docs/npi_finder_end_to_end at http://127.0.0.1:8765
 npifinder-demo --port 9000 --no-browser
-npifinder-demo --export-snapshot docs/npi_finder_end_to_end/snapshot.js   # rewrite the offline data (incl. the rule tables) and exit
+npifinder-demo --export-snapshot docs/npi_finder_end_to_end/snapshot.js   # rewrite the offline snapshot (records and AI requests) and exit
 ```
 
 Options: `--data-dir` (default `data`; reads `source_records.csv`, `npi_registry.csv`, `answer_key.csv` and `no_npi_test.csv`), `--env-file` (default `.env`), `--site` (the page folder), `--port` (default 8765), `--no-browser`, `--export-snapshot`.
