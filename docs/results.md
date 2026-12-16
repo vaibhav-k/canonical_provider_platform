@@ -1,6 +1,6 @@
 # Understanding the results
 
-This page explains what `npifinder` reports, what the numbers on the synthetic data mean, and how far to trust them. All figures come from the default run (`npifinder`, threshold 0.85, margin 0.03) on the synthetic dataset. They show how the approaches compare. They are not a forecast for real Perspecta data. The main results, threshold sweep, learned-matcher and stress tables were regenerated on 16 December 2026 (Python 3.13, pandas 3.1.2, scikit-learn 1.10, rapidfuzz 3.14) and the figures here match that run. The tie-order, case-type and recall tables were re-run the same day and match. All tables that can run offline were run again after one provider's surname was changed in the demo data (Margaret K Reddy, NPI 2314295496, is now Margaret K Reynolds in the registry, the pool and the no-NPI test file). That moved some no-NPI figures by one record (0.3 points); the figures below are from the new run. The Azure tables need live deployments and were measured before the change, so they have not been re-run: on the same data their ensemble-plus no-NPI column would be up to 0.3 points higher.
+This page explains what `npifinder` reports, what the numbers on the synthetic data mean, and how far to trust them. All figures come from the default run (`npifinder`, threshold 0.85, margin 0.03) on the original synthetic dataset (a small registry of invented providers, from the dataset zip). A registry built from real NPPES with `npifinder-data` gives different figures, which the README lists under "Real registry data". They show how the approaches compare. They are not a forecast for real Perspecta data. The main results, threshold sweep, learned-matcher and stress tables were regenerated on 16 December 2026 (Python 3.13, pandas 3.1.2, scikit-learn 1.10, rapidfuzz 3.14) and the figures here match that run. The tie-order, case-type and recall tables were re-run the same day and match. All tables that can run offline were run again after one provider's surname was changed in the demo data (Margaret K Reddy, NPI 2314295496, is now Margaret K Reynolds in the registry, the pool and the no-NPI test file). That moved some no-NPI figures by one record (0.3 points); the figures below are from the new run. The Azure tables need live deployments and were measured before the change, so they have not been re-run: on the same data their ensemble-plus no-NPI column would be up to 0.3 points higher.
 
 ## What is being tested
 
@@ -64,7 +64,7 @@ The learned matchers are in [their own section](#learned-matchers). `ensemble-gu
 What to take from it:
 
 1. **ensemble-plus is the best of the rule-based approaches, and made no wrong merges on either test.** It answers more records than the plain ensemble (97.3% vs 96.0% on hidden-NPI, 93.7% vs 92.0% on no-NPI).
-2. **The registry alone is almost as good in this data.** It gets 93.0% on no-NPI with no errors. That is because the synthetic registry is clean and complete. Do not expect this on real NPPES data, where the pool and the ensemble should matter more.
+2. **The registry alone is almost as good in this data.** It gets 93.0% on no-NPI with no errors. That is because the synthetic registry is clean and complete, and the source records are copies of its details with noise added. A registry built from real NPPES does not change that (the registry alone scores 98.0% and 95.3% there, see the README), because the records are still generated from it. Only real source records would show whether the pool and the ensemble matter more.
 3. **Pool alone is risky on records with no NPI.** It leaves almost a quarter of them blank and gets 2.7% of all records wrong. It copies from other records, and messy records have fewer clean partners.
 4. **The no-NPI test is somewhat harder.** Every approach scores lower on it than on hidden-NPI. The gap is small here, so do not expect it to stay small on real data.
 
@@ -317,7 +317,7 @@ Zero wrong merges in 400 records gives a 95% interval of 0% to 1.0% for the wron
 
 ## Why the numbers are optimistic
 
-- The synthetic registry has every provider, with clean, correct details. The real NPPES data has stale and missing entries. The stress test above shows what that does: correct rate falls and wrong merges rise.
+- The synthetic registry has every provider, with clean, correct details, and the records are built from those details. Real source records come from other systems and disagree with the registry in ways nobody has measured here. The stress test above shows what stale and missing entries do: correct rate falls and wrong merges rise. Using a real NPPES registry makes the registry side real but not the records.
 - Each hidden-NPI record's provider has at least one other record with a valid NPI in the pool, which makes pool look better than it would on real records.
 - The noise is random and simple. Real data has systematic problems that are harder.
 - The test is about 700 records. It is a check of the method, not of scale. A single run at that size cannot show a 0.5% wrong rate is met (see the intervals above).
@@ -345,4 +345,13 @@ npifinder --approaches ensemble-plus --sweep                     # threshold tra
 npifinder --stress realistic --seed 0 --intervals              # messier data, with intervals
 npifinder --stress realistic --tune                            # threshold chosen on one half, reported on the other
 npifinder --approaches ensemble-plus ensemble-guarded --stress realistic --threshold 0.95   # the guarded comparison (one seed)
+```
+
+On a registry built from NPPES (see the README):
+
+```powershell
+npifinder-data nppes <NPPES zip> data\registry.csv --states TX OH GA --fraction 0.05 --seed 1 --taxonomy-map reference\nucc_taxonomy_26_1.csv
+npifinder-data synth data\registry.csv data --seed 1
+npifinder --data-dir data
+python scripts\compare_fractions.py <NPPES zip> --fractions 0.05 0.25   # the same run at two sample sizes
 ```

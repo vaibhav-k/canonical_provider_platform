@@ -48,6 +48,8 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | `nppes.py` | `read_nppes`: reads the public NPPES download (CSV or zip) into the `npi_registry.csv` layout, by state, sample or limit |
 | `synth.py` | `synthesize`: writes source records, the two test sets and the answer keys for any registry, seeded; `write_dataset` saves the seven CSVs |
 | `datacli.py` | The `npifinder-data` command (`nppes` and `synth` steps; see [Real registry data](#real-registry-data-nppes)) |
+| `reference/` | `nucc_taxonomy_26_1.csv`, the taxonomy-code-to-specialty list for `--taxonomy-map` |
+| `scripts/` | `check.py` (every gate) and `compare_fractions.py` (the same run at several registry sample sizes) |
 | `demo.py` | The `npifinder-demo` command: a local server and page for the Azure OpenAI approaches (see [Local demo](#local-demo)) |
 | `cli.py` | The `npifinder` command |
 
@@ -56,7 +58,8 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 Python 3.10 or newer. The runtime dependencies are pandas, rapidfuzz and scikit-learn (pinned in `pyproject.toml`; `requirements.txt` mirrors them).
 
 ```powershell
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv
+.venv\Scripts\Activate.ps1          # macOS or Linux: source .venv/bin/activate
 python -m pip install -e ".[dev]"
 python -m pytest
 ```
@@ -82,7 +85,9 @@ The tests need no data folder, no network and no credentials: they run on tiny h
 | `test_pipeline.py` | Building every approach by name, loading data, labelled pairs |
 | `test_cli.py` | Every command-line flag, end to end, including `--check-azure`, `--recall` and the Azure approaches against a stub |
 | `test_azure.py` | Settings, the budget, the SDK wrapper, the adjudicator (including `build_request` and `judge`), the embedding matcher |
-| `test_demo.py` | The demo's records and reviews, what it sends, the offline snapshot, startup, and the server's host, header and path checks, all against a stub |
+| `test_demo.py` | The demo's records and reviews, what it sends, the offline snapshot, startup, and the server's host, header and path checks, all against a stub. Also the rules walkthrough's data (`/api/rules`), a check that the page's own engine gives the Python answer for every record (runs only if `node` is installed), and that two simultaneous first requests embed the reference rows once |
+| `test_nppes.py`, `test_synth.py`, `test_datacli.py` | The NPPES reader (filters, sampling, zip, missing columns, out-of-range sizes), the dataset generator (seeded, every provider case, the held-out sets) and the `npifinder-data` command |
+| `test_reference.py` | The bundled NUCC taxonomy list: 883 unique codes, `code,specialty` columns |
 | `test_normalize.py` | Accent folding, missing values, suffix words, directionals, house numbers, phone extensions and non-ten-digit phones |
 | `test_abstain.py`, `test_recall.py`, `test_stress.py` | The guarded matcher, retrieval recall, degradation |
 | `test_defaults.py` | One source of truth for shared defaults; `requirements.txt` matches `pyproject.toml` |
@@ -91,7 +96,7 @@ The tests need no data folder, no network and no credentials: they run on tiny h
 
 ```powershell
 python -m pytest --cov                        # coverage report; fails below 95% (statements and branches)
-HYPOTHESIS_PROFILE=thorough python -m pytest tests/test_properties.py   # 2000 examples per property
+$env:HYPOTHESIS_PROFILE = "thorough"; python -m pytest tests/test_properties.py   # 2000 examples per property (bash: HYPOTHESIS_PROFILE=thorough python -m pytest ...)
 ```
 
 The tests check behaviour on small cases. Accuracy on realistic data is measured by the `npifinder` command, not by the tests (see [Results](#results-on-the-synthetic-data-threshold-085-margin-003)).
@@ -112,9 +117,25 @@ npifinder-data synth registry.csv data/ --seed 1
 npifinder --data-dir data/
 ```
 
-`nppes` keeps individual providers (not organizations) with a valid NPI, a name and a US practice address, streams the file in chunks, and writes the `npi_registry.csv` layout. `--fraction`, `--limit` and `--seed` take a repeatable sample. NPPES carries taxonomy codes, not specialty names, so `specialty` holds the code unless you pass `--taxonomy-map` (a CSV with `code` and `specialty`). The column names come from the CMS data dictionary, and the reader names any it cannot find.
+`nppes` keeps individual providers (not organizations) with a valid NPI, a name and a US practice address, streams the file in chunks, and writes the `npi_registry.csv` layout. `--fraction`, `--limit` and `--seed` take a repeatable sample. NPPES carries taxonomy codes, not specialty names, so `specialty` holds the code unless you pass `--taxonomy-map` (a CSV with `code` and `specialty`). `reference/nucc_taxonomy_26_1.csv` is that file for all 883 codes of the NUCC Health Care Provider Taxonomy version 26.1 (July 2026), with names written as `Classification, Specialization` (for example `Internal Medicine, Cardiovascular Disease`); NUCC publishes a new version in January and July, and a code missing from the file stays as the code. The column names come from the CMS data dictionary, and the reader names any it cannot find.
 
-`synth` writes the source records for any registry: 60 source systems in three quality tiers, movers, surname changes, wrong and mistyped NPIs, the two held-out test sets, the answer keys and labelled pairs. The noise levels are our guesses; the registry side is real, the records are not.
+`synth` writes the source records for any registry: 60 source systems in three quality tiers, movers, surname changes, wrong and mistyped NPIs, the two held-out test sets, the answer keys and labelled pairs. The noise levels are our guesses; the registry side is real, the records are not. The records are built from the registry's own details, so the registry approaches still find them easily; only real source records would test that.
+
+A small sample keeps few providers with the same name or address, which flatters the matchers. To see how much, run the same steps at several sample sizes with `python scripts/compare_fractions.py <zip> --fractions 0.05 0.25` (it writes `data_compare/`, which is git-ignored).
+
+Results on a real registry (3 states, `--fraction 0.05 --seed 1` with the taxonomy list above, so 48,655 providers; `synth --seed 1`, 400 hidden-NPI and 300 no-NPI records, run on 16 December 2026, threshold 0.85, margin 0.03):
+
+| Approach | Hidden NPI coverage / precision | No NPI coverage / precision |
+| --- | --- | --- |
+| registry | 98.0% / 100% | 95.3% / 100% |
+| pool | 96.5% / 99.7% | 83.0% / 99.2% |
+| ensemble | 97.0% / 99.7% | 96.3% / 100% |
+| ensemble-plus | 98.3% / 99.7% | 98.0% / 100% |
+| ensemble-guarded | 99.0% / 100% | 97.7% / 100% |
+| ml-labelled | 98.5% / 99.7% | 95.0% / 100% |
+| ml-distant | 97.0% / 99.7% | 94.3% / 100% |
+
+Read this with the caveat above: the source records are simulated.
 
 ## Run
 
@@ -132,6 +153,8 @@ npifinder --threshold 0.9 --output-dir outputs   # also writes one predictions C
 Metrics: `coverage` (records given an NPI), `precision` (correct among those), `correct_rate` (correct among all records), `wrong_rate` (wrong NPIs among all records, the costly error).
 
 ## Results on the synthetic data (threshold 0.85, margin 0.03)
+
+These are for the original synthetic dataset (the zip with its small registry), not for a registry built from NPPES; that run is under [Real registry data](#real-registry-data-nppes).
 
 Re-run on 16 December 2026 with Python 3.13, pandas 3.1.2, scikit-learn 1.10 and rapidfuzz 3.14: the figures in this table reproduce, and the tables in `docs/results.md` were re-run the same day (see the note at the top of that file).
 
@@ -215,7 +238,7 @@ What is sent: for each adjudicated record, its normalised name, street, ZIP, sta
 
 ### Local demo
 
-`npifinder-demo` starts a small web server on your computer and opens one page that shows the whole flow for people who do not read code. Step 1 runs the four rule-based approaches in the browser (a results table, a funnel of the 300 no-NPI records, and a record-by-record walk from raw text to decision). Step 2 takes the records the rules held back and shows the shortlist, the exact message and instructions the model gets, its answer, and how the answer becomes a decision (`ensemble-llm`, and `embedding` as a second approach). A scoreboard at the end compares rules alone with rules plus AI.
+`npifinder-demo` starts a small web server on your computer and opens one page that shows the whole flow for people who do not read code. Step 1 runs the four rule-based approaches in the browser (a results table, a funnel of the no-NPI test records, and a record-by-record walk from raw text to decision). With the server running, the walk uses the data in `--data-dir`: the server sends the page only the registry and pool rows that share a clue with the chosen record, plus the total row counts, and the page's own engine scores them. Step 2 takes the records the rules held back and shows the shortlist, the exact message and instructions the model gets, its answer, and how the answer becomes a decision (`ensemble-llm`, and `embedding` as a second approach). A scoreboard at the end compares rules alone with rules plus AI.
 
 ```powershell
 npifinder-demo                       # serves docs/npi_finder_end_to_end at http://127.0.0.1:8765
@@ -226,9 +249,9 @@ npifinder-demo --export-snapshot docs/npi_finder_end_to_end/snapshot.js   # rewr
 Options: `--data-dir` (default `data`; reads `source_records.csv`, `npi_registry.csv`, `answer_key.csv` and `no_npi_test.csv`), `--env-file` (default `.env`), `--site` (the page folder), `--port` (default 8765), `--no-browser`, `--export-snapshot`.
 
 - It reads the same settings as `npifinder`, with chat and embeddings deployments both required. If they are missing or wrong it still starts, shows the real requests and says what is missing; nothing is faked in place of a model reply.
-- A model request is made only when you press a button. Each one counts against `NPIFINDER_MAX_LLM_CALLS`. The first "search by meaning" embeds every registry row and valid-NPI pool row, one request per `AZURE_OPENAI_EMBEDDING_BATCH_SIZE` texts, and keeps them for the session. The model is only asked about records the rules would hold back, as in `ensemble-llm`.
-- It listens on 127.0.0.1 only, refuses any `Host` that is not localhost, and answers the endpoints that can spend requests (`POST /api/review`, `POST /api/meaning`) only when the `X-NPI-Demo: 1` header is present. The read-only endpoints are `GET /api/status`, `GET /api/records` and `GET /api/review?record=ID`. Keys are never sent to the page.
-- Without the server, `index.html` still works as a preview: step 1 runs in the browser (its own copy of the matching code in `engine.js`, checked against the Python results) and step 2 shows the real requests from `snapshot.js` with no replies. The older single-purpose pages remain: `docs/npi_finder_explorer` (rules only, static) and `docs/npi_finder_azure_demo` (AI only).
+- A model request is made only when you press a button. Each one counts against `NPIFINDER_MAX_LLM_CALLS`. The first "search by meaning" embeds every registry row and valid-NPI pool row, one request per `AZURE_OPENAI_EMBEDDING_BATCH_SIZE` texts (100,000 rows at the default 256 is about 400 requests), and keeps them for the session. The model is only asked about records the rules would hold back, as in `ensemble-llm`.
+- It listens on 127.0.0.1 only, refuses any `Host` that is not localhost, and answers the endpoints that can spend requests (`POST /api/review`, `POST /api/meaning`) only when the `X-NPI-Demo: 1` header is present. The read-only endpoints are `GET /api/status`, `GET /api/records`, `GET /api/review?record=ID` and `GET /api/rules?record=ID`. `POST /api/rules` does the same for a record you type in, and costs no model requests. Keys are never sent to the page.
+- Without the server, `index.html` still works as a preview: step 1 runs in the browser (its own copy of the matching code in `engine.js`, checked against the Python results) and step 2 shows the real requests from `snapshot.js` with no replies. The preview's rule walkthrough uses the small sample baked into `data.js` (nothing in this repository regenerates it), so it can show only the records that sample holds and says so for any other id. The older single-purpose pages remain: `docs/npi_finder_explorer` (rules only, static) and `docs/npi_finder_azure_demo` (AI only).
 
 ## Add your own approach
 
@@ -236,12 +259,13 @@ Write a class with a `name` and a `predict(records)` method that returns the col
 
 ## Limits
 
-- Synthetic data only. Nothing here has been run against real NPPES or Perspecta data. `--stress` makes the data messier in controlled ways, but its levels are guesses, not measurements of real data.
+- The registry can be real NPPES (see [Real registry data](#real-registry-data-nppes)), but the source records are always synthetic: nothing here has been run against Perspecta's own records. `--stress` makes the data messier in controlled ways, but its levels are guesses, not measurements of real data.
 - On a sample of a few hundred records, "0 wrong" does not show the 0.5% target is met: the 95% interval for zero errors in 400 records reaches about 1%. Use `--intervals`.
 - The matchers always pick a best candidate. When the true provider is in neither the registry nor the pool, the best candidate is a look-alike, and the system can only avoid a wrong merge by abstaining. `ensemble-guarded` is a first attempt at detecting this. At a 0.95 threshold it makes about 40% fewer wrong merges than ensemble-plus at the harsh stress level (0.80% against 1.38%), but no fewer at the realistic level (0.94% against 0.90%), and both are above the 0.5% target there. At 0.85 it gains little at the realistic level. On clean data it makes wrong merges where the rules make none, and it is trained on degradations that are guesses.
 - `ensemble-llm` is measured on three seeds at two thresholds and `embedding` on one clean-data run (see [Azure OpenAI](#azure-openai)). The adjudicator can only help where the true provider is among the candidates, and it cannot fix a wrong merge caused by the true provider being absent from both references.
 - Weights and blocking keys are hand-set, not learned.
 - Matching is record against reference. It does not cluster providers or keep IDs stable between runs.
 - The synthetic test is easier than real life in two ways: the registry holds every true provider with clean details, and each hidden-NPI record's provider has at least one other record with a valid NPI in the pool. Real NPPES data and real pools will score lower.
-- Deactivated NPIs are not treated differently. A record can be matched to an NPI that is no longer active.
+- Deactivated NPIs are not treated differently by the matchers. The NPPES reader marks them in the registry's `status` column, but nothing reads that column, so a record can be matched to an NPI that is no longer active.
+- The NPPES reader takes the first taxonomy code of each provider, which is usually but not always the primary one.
 - The code is under the MIT licence (see `LICENSE`). Check that it is the one your organisation requires before publishing.
