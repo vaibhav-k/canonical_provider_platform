@@ -7,9 +7,12 @@ from datetime import date
 from functools import cache
 from pathlib import Path
 
+import pytest
+
 from canonical.registries import big_registry, npi
 from npifinder.canonical import cli
 from npifinder.canonical.evaluate import (
+    accuracy_gate,
     baseline,
     compare_approaches,
     field_accuracy,
@@ -254,3 +257,38 @@ def test_the_report_command_writes_evaluation_json(tmp_path: Path) -> None:
     assert cli.main(["report", "--run", str(out), "--data", str(data)]) == 0
     written = json.loads((out / "evaluation.json").read_text("utf-8"))
     assert "comparison" in written
+
+
+_OURS = {
+    "location": 0.98,
+    "phone": 0.98,
+    "specialty": 0.96,
+    "hours": 0.90,
+    "accepting_new_patients": 0.92,
+    "location_precision": 0.94,
+}
+_SIMPLE = {
+    "location": 1.0,
+    "phone": 1.0,
+    "specialty": 0.88,
+    "hours": 0.87,
+    "accepting_new_patients": 0.86,
+    "location_precision": 0.56,
+}
+
+
+def test_the_accuracy_gate_accepts_a_few_lost_sites_for_far_fewer_false_ones() -> None:
+    assert accuracy_gate(_OURS, _SIMPLE)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("location", 0.94),
+        ("phone", 0.94),
+        ("location_precision", 0.55),
+        ("hours", 0.86),
+    ],
+)
+def test_the_accuracy_gate_fails_on_any_one_shortfall(name: str, value: float) -> None:
+    assert not accuracy_gate(_OURS | {name: value}, _SIMPLE)

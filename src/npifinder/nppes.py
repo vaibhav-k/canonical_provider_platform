@@ -165,12 +165,12 @@ def _chunks(path: Path, chunksize: int) -> Generator[list[Row], None, None]:
             yield [dict(zip(names, row, strict=True)) for row in values]
 
 
-def _title(text: str) -> str:
+def title_case(text: str) -> str:
     """Title-case ``text``, keeping ordinals such as ``2nd`` lower-case."""
     return _ORDINAL.sub(lambda m: m[1] + m[2].lower(), text.strip().title())
 
 
-def _phone(text: str) -> str:
+def phone_number(text: str) -> str:
     """Write a ten-digit phone as ``NNN-NNN-NNNN``, anything else as empty."""
     digits = _NON_DIGIT.sub("", text)
     if len(digits) == 11 and digits.startswith("1"):
@@ -180,7 +180,7 @@ def _phone(text: str) -> str:
     return f"{digits[:3]}-{digits[3:6]}-{digits[6:]}"
 
 
-def _zip5(text: str) -> str:
+def zip5(text: str) -> str:
     """The first five digits of a ZIP, or empty if there are fewer than five."""
     digits = _NON_DIGIT.sub("", text)
     return digits[:5] if len(digits) >= 5 else ""
@@ -197,7 +197,7 @@ def _eligible(row: Row, states: Collection[str]) -> bool:
         and bool(row[COLUMNS["practice_address"]].strip())
         and bool(row[COLUMNS["city"]].strip())
         and state in (states or US_STATES)
-        and bool(_zip5(row[COLUMNS["zip"]]))
+        and bool(zip5(row[COLUMNS["zip"]]))
     )
 
 
@@ -207,18 +207,18 @@ def _registry_row(row: Row, taxonomy_map: Mapping[str, str]) -> Row:
     gone = row[_DEACTIVATED].strip() and not row[_REACTIVATED].strip()
     return {
         "npi": row[COLUMNS["npi"]].strip(),
-        "first_name": _title(row[COLUMNS["first_name"]]),
-        "middle_name": _title(row[COLUMNS["middle_name"]]),
-        "last_name": _title(row[COLUMNS["last_name"]]),
-        "suffix": _title(row[COLUMNS["suffix"]]),
+        "first_name": title_case(row[COLUMNS["first_name"]]),
+        "middle_name": title_case(row[COLUMNS["middle_name"]]),
+        "last_name": title_case(row[COLUMNS["last_name"]]),
+        "suffix": title_case(row[COLUMNS["suffix"]]),
         "credential": row[COLUMNS["credential"]].strip(),
         "specialty": taxonomy_map.get(code, code),
-        "practice_address": _title(row[COLUMNS["practice_address"]]),
-        "practice_suite": _title(row[COLUMNS["practice_suite"]]),
-        "city": _title(row[COLUMNS["city"]]),
+        "practice_address": title_case(row[COLUMNS["practice_address"]]),
+        "practice_suite": title_case(row[COLUMNS["practice_suite"]]),
+        "city": title_case(row[COLUMNS["city"]]),
         "state": row[COLUMNS["state"]].strip().upper(),
-        "zip": _zip5(row[COLUMNS["zip"]]),
-        "phone": _phone(row[COLUMNS["phone"]]),
+        "zip": zip5(row[COLUMNS["zip"]]),
+        "phone": phone_number(row[COLUMNS["phone"]]),
         "status": "deactivated" if gone else "active",
     }
 

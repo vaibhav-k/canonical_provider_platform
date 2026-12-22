@@ -39,6 +39,8 @@ _PLACED = {"match", "clustered", "no_match"}
 _JOINED = {"match", "clustered"}
 _MAX_WRONG_MERGE = 0.005
 _MAX_MISSED_MATCH = 0.05
+_MIN_SITE_RECALL = 0.95
+_SITE_RECALL_FIELDS = ("location", "phone")
 _ACTIVE_PRECISION = 0.95
 _UNCONFIRMED_PRECISION = 0.5
 _SAMPLE = 5000
@@ -335,6 +337,22 @@ def compare_approaches(
     return found
 
 
+def accuracy_gate(ours: dict[str, float], simple: dict[str, float]) -> bool:
+    """
+    Whether the tables are accurate enough beside the baseline.
+
+    The baseline lists every reported site, so it loses no true one and lists many
+    false ones. Locations and phones must reach a set recall with a location precision
+    no lower than the baseline's; every other field must do at least as well as it.
+    """
+    others = (f for f in FIELDS if f not in _SITE_RECALL_FIELDS)
+    return (
+        all(ours[f] >= _MIN_SITE_RECALL for f in _SITE_RECALL_FIELDS)
+        and ours["location_precision"] >= simple["location_precision"]
+        and all(ours[f] >= simple[f] for f in others)
+    )
+
+
 def report(run: Run, inputs: Slice) -> dict[str, object]:
     """Every figure of one run, ready to write as JSON."""
     ours = field_accuracy(run.canonical, inputs.holdout)
@@ -367,6 +385,6 @@ def report(run: Run, inputs: Slice) -> dict[str, object]:
         "gates": {
             "wrong_merge": wrong <= _MAX_WRONG_MERGE,
             "missed_match": missed <= _MAX_MISSED_MATCH,
-            "accuracy": all(ours[f] >= simple[f] for f in FIELDS),
+            "accuracy": accuracy_gate(ours, simple),
         },
     }
