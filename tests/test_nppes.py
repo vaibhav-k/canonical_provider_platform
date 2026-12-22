@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from pandas.io.parsers import TextFileReader
 
 from npifinder.nppes import NppesError, read_nppes
 from npifinder.pipeline import read_csv
@@ -201,6 +202,25 @@ def test_reads_in_chunks_and_limits_rows(tmp_path: Path) -> None:
     everything = read_nppes(path, chunksize=2)
     assert everything["npi"].tolist() == npis
     assert read_nppes(path, chunksize=2, limit=3)["npi"].tolist() == npis[:3]
+
+
+def test_a_read_stopped_by_the_limit_closes_the_pandas_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Left open, the reader fails the Python 3.10 run with a ``ResourceWarning``."""
+    path = write_nppes(tmp_path / "n.csv", [person(NPI=make_npi(n)) for n in range(5)])
+    closed: list[TextFileReader] = []
+    real = TextFileReader.close
+
+    def close(reader: TextFileReader) -> None:
+        closed.append(reader)
+        real(reader)
+
+    monkeypatch.setattr(TextFileReader, "close", close)
+
+    read_nppes(path, chunksize=2, limit=1)
+
+    assert closed
 
 
 def test_fraction_is_repeatable_and_uses_the_seed(tmp_path: Path) -> None:

@@ -147,14 +147,19 @@ def _check_header(path: Path) -> None:
 
 def _chunks(path: Path, chunksize: int) -> Generator[list[Row], None, None]:
     """Stream the needed columns of the file, a chunk of rows at a time, as text."""
-    with _open(path) as handle:
-        for chunk in pd.read_csv(
-            handle,
-            usecols=_NEEDED,
-            dtype=str,
-            keep_default_na=False,
-            chunksize=chunksize,
-        ):
+    with (
+        _open(path) as handle,
+        closing(
+            pd.read_csv(
+                handle,
+                usecols=_NEEDED,
+                dtype=str,
+                keep_default_na=False,
+                chunksize=chunksize,
+            )
+        ) as reader,
+    ):
+        for chunk in reader:
             names = [str(c) for c in chunk.columns]
             values: list[list[str]] = chunk.to_numpy(dtype=object).tolist()
             yield [dict(zip(names, row, strict=True)) for row in values]
