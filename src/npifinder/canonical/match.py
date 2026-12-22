@@ -1,0 +1,244 @@
+"""
+Give every record one outcome: a provider, or a place in the review queue.
+
+A usable NPI settles a record. Otherwise the matchers do, then the model for the
+doubtful ones, and what nobody can place is grouped into providers without an NPI.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pandas as pd
+
+from ..adjudicate import judge
+from ..defaults import CANDIDATES, MIN_MARGIN, THRESHOLD
+from ..llm import BudgetExceededError, LLMClient
+from ..matchers import Candidates, ensemble_plus, registry_reference, top_across
+from ..normalize import prepare
+from ..settings import AdjudicatorSettings
+from ..stress import as_dicts, rows_to_frame
+from .ids import assign_ids, cluster_unmatched
+from .npicheck import npi_status
+
+Row = dict[str, str]
+
+MATCH_COLUMNS = (
+    "record_id",
+    "provider_id",
+    "npi",
+    "npi_status",
+    "outcome",
+    "score",
+    "confidence",
+    "reason",
+    "method",
+    "candidates",
+)
+
+
+@dataclass
+class _Scored:
+    """The matchers' answers for the records without a usable NPI."""
+
+    predictions: dict[str, tuple[str, float, float]]
+    candidates: Candidates
+
+
+def _score(
+    rest: pd.DataFrame,
+    registry: pd.DataFrame,
+    pool: pd.DataFrame,
+    *,
+    partition_by_state: bool,
+) -> _Scored:
+    matcher = ensemble_plus(registry, pool, votes=True)
+    parts = [rest]
+    if partition_by_state:
+        columns, rows = as_dicts(rest)
+        parts = [
+            rows_to_frame(columns, [r for r in rows if r["state"] == state])
+            for state in sorted({r["state"] for r in rows})
+        ]
+    scored = _Scored({}, {})
+    for part in parts:
+        for row in as_dicts(matcher.ensemble.predict(part))[1]:
+            scored.predictions[row["record_id"]] = (
+                row["predicted_npi"],
+                float(row["score"]),
+                float(row["margin"]),
+            )
+        scored.candidates.update(top_across(matcher.sources, part, CANDIDATES))
+    return scored
+
+
+class _Matcher:
+    """Turn the scores of one record into its row."""
+
+    def __init__(
+        self,
+        registry: pd.DataFrame,
+        client: LLMClient | None,
+        settings: AdjudicatorSettings,
+        threshold: float,
+        min_margin: float,
+    ) -> None:
+        self.client = client
+        self.settings = settings
+        self.threshold = threshold
+        self.min_margin = min_margin
+        self.elsewhere: dict[tuple[str, str, str], list[Row]] = {}
+        for row in prepare(registry_reference(registry)):
+            key = (row["first"], row["last"], row["phone"])
+            self.elsewhere.setdefault(key, []).append(row)
+
+    def _across_states(self, record: Row) -> list[str]:
+        """NPIs of providers of the same name and phone registered in another state."""
+        if not record["phone"]:
+            return []
+        key = (record["first"], record["last"], record["phone"])
+        return sorted(
+            r["npi"]
+            for r in self.elsewhere.get(key, [])
+            if r["state"] != record["state"]
+        )
+
+    def outcome(self, record: Row, scored: _Scored) -> Row:
+        record_id = record["record_id"]
+        npi, score, margin = scored.predictions[record_id]
+        options = [
+            (number, row)
+            for number, score_, row in scored.candidates.get(record_id, [])
+            if score_ >= self.settings.min_score
+        ]
+        listed = ";".join(number for number, _ in options)
+        if npi and score >= self.threshold and margin >= self.min_margin:
+            return _row("match", npi=npi, score=score, method="ensemble-vote")
+        if options:
+            return self._adjudicate(record, options) | {"candidates": listed}
+        away = self._across_states(record)
+        if away:
+            return _row(
+                "needs_review",
+                reason="same name and phone as a provider in another state",
+                candidates=";".join(away),
+            )
+        return _row("clustered", method="cluster")
+
+    def _adjudicate(self, record: Row, options: list[tuple[str, Row]]) -> Row:
+        if self.client is None:
+            return _row("needs_review", reason="no clear match and no model to ask")
+        try:
+            verdict = judge(self.client, self.settings, record, options)
+        except BudgetExceededError as exc:
+            return _row("needs_review", reason=str(exc))
+        if verdict.npi and verdict.score >= self.threshold:
+            return _row(
+                "match",
+                npi=verdict.npi,
+                score=verdict.score,
+                confidence=verdict.confidence,
+                reason=verdict.reason,
+                method="adjudicator",
+            )
+        if verdict.choice == "none" and verdict.confidence == "high":
+            return _row(
+                "no_match",
+                confidence=verdict.confidence,
+                reason=verdict.reason,
+                method="adjudicator",
+            )
+        return _row(
+            "needs_review",
+            confidence=verdict.confidence,
+            reason=verdict.error or verdict.reason or "the model was not sure",
+            method="adjudicator",
+        )
+
+
+def _row(
+    outcome: str,
+    *,
+    npi: str = "",
+    score: float | None = None,
+    confidence: str = "",
+    reason: str = "",
+    method: str = "",
+    candidates: str = "",
+) -> Row:
+    return {
+        "npi": npi,
+        "outcome": outcome,
+        "score": "" if score is None else str(round(score, 4)),
+        "confidence": confidence,
+        "reason": reason,
+        "method": method,
+        "candidates": candidates,
+    }
+
+
+def match_records(
+    records: pd.DataFrame,
+    registry: pd.DataFrame,
+    *,
+    client: LLMClient | None = None,
+    settings: AdjudicatorSettings | None = None,
+    previous: pd.DataFrame | None = None,
+    threshold: float = THRESHOLD,
+    min_margin: float = MIN_MARGIN,
+    partition_by_state: bool = False,
+) -> tuple[pd.DataFrame, list[tuple[str, str]]]:
+    """
+    Match every record.
+
+    Args:
+        records: Records in the source layout.
+        registry: NPPES rows.
+        client: The model for doubtful records; without one they go to review.
+        settings: How the model is asked.
+        previous: ``record_id``, ``provider_id`` and ``first_seen`` of the last run.
+        threshold: Lowest score of a match.
+        min_margin: Lowest lead over the next provider.
+        partition_by_state: Score one state at a time, against the full pool.
+
+    Returns:
+        One row per record with ``MATCH_COLUMNS``, sorted by record id, and the
+        ``(old, new)`` provider IDs that were merged.
+    """
+    status = npi_status(records, registry).tolist()
+    columns, raw = as_dicts(records)
+    by_status = dict(zip((r["record_id"] for r in raw), status, strict=True))
+    valid = rows_to_frame(
+        columns, [r for r in raw if by_status[r["record_id"]] == "valid"]
+    )
+    rest = rows_to_frame(
+        columns, [r for r in raw if by_status[r["record_id"]] != "valid"]
+    )
+    rows: dict[str, Row] = {
+        r["record_id"]: _row("valid_npi", npi=r["npi"].strip(), score=1.0, method="npi")
+        for r in as_dicts(valid)[1]
+    }
+    if not rest.empty:
+        scored = _score(rest, registry, valid, partition_by_state=partition_by_state)
+        matcher = _Matcher(
+            registry, client, settings or AdjudicatorSettings(), threshold, min_margin
+        )
+        for record in sorted(prepare(rest), key=lambda r: r["record_id"]):
+            rows[record["record_id"]] = matcher.outcome(record, scored)
+    loose = {i for i, r in rows.items() if r["outcome"] in {"clustered", "no_match"}}
+    groups = {i: r["npi"] for i, r in rows.items() if r["npi"]}
+    if loose:
+        unplaced = rows_to_frame(columns, [r for r in raw if r["record_id"] in loose])
+        groups |= cluster_unmatched(unplaced, threshold=threshold)
+    before = [] if previous is None else as_dicts(previous)[1]
+    ids, merged = assign_ids(
+        groups,
+        {r["record_id"]: r["provider_id"] for r in before if r["provider_id"]},
+        {r["provider_id"]: r["first_seen"] for r in before if r.get("first_seen")},
+    )
+    table = [
+        rows[i]
+        | {"record_id": i, "npi_status": by_status[i], "provider_id": ids.get(i, "")}
+        for i in sorted(rows)
+    ]
+    return rows_to_frame(list(MATCH_COLUMNS), table), merged
