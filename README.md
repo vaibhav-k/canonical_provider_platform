@@ -12,6 +12,7 @@ The code is small on purpose. Each approach is a *matcher* that proposes the bes
 | `pool` | Copies an NPI from other source records that already carry a valid one (checked by NPI check digit). |
 | `ensemble` | Runs both and adds a small bonus when they propose the same NPI. A tie seen by the matcher behind the winner limits the margin. |
 | `ensemble-plus` | The ensemble with a better rule scorer: a different suffix or middle initial rules a candidate out, and a provider who moved or changed name is still matched when the other fields agree (score capped at 0.9). |
+| `ensemble-vote` | `ensemble-plus`, but the pool counts the records behind each NPI. A rival NPI backed by one stray record, while the winner is backed by at least three times as many near-best records, is ranked lower, so one record carrying another provider's NPI no longer forces an abstention. It matters when providers have many records. See [docs/density_study.md](docs/density_study.md). |
 | `ensemble-guarded` | The ensemble-plus predictions, but `score` is a learned estimate of the chance each one is right (not calibrated on real data), so a higher threshold means a more cautious system. Its margin is always 1, so `--min-margin` has no effect on it. Trained without hand labels from pool records that already carry a valid NPI, degraded at several levels (see `abstain.py`). Experimental: see [docs/results.md](docs/results.md#learned-accept-or-abstain-ensemble-guarded). |
 | `ensemble-llm` | **Azure OpenAI, opt-in.** The ensemble-plus predictions, except that a record the thresholds would reject (but whose best candidate scores at least 0.5) is shown to a chat model with its top candidates (three by default). The model may pick one or answer "none"; its confidence becomes the score (by default high 0.95, medium 0.80, low 0.50). Accepted predictions are never changed. See [Azure OpenAI](#azure-openai), including how to change the prompt. |
 | `embedding` | **Azure OpenAI, opt-in.** The NPI of the registry or pool row whose embedding is closest to the record's. Needs no blocking key, so it can find a provider the blocking misses. Its score is a cosine similarity, not calibrated like the others: choose the threshold with `--sweep` or `--tune`. |
@@ -47,9 +48,10 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | `schema.py` | Column layouts of the CSV files (registry, source records, answer key, pairs), shared by the reader, the generator and the tests |
 | `nppes.py` | `read_nppes`: reads the public NPPES download (CSV or zip) into the `npi_registry.csv` layout, by state, sample or limit |
 | `synth.py` | `synthesize`: writes source records, the two test sets and the answer keys for any registry, seeded; `write_dataset` saves the seven CSVs |
-| `datacli.py` | The `npifinder-data` command (`build`, or its `nppes` and `synth` steps; see [Real registry data](#real-registry-data-nppes)) |
+| `extract.py` | `standardize` and `build_extract_dataset`: read a real provider extract under its own column names and split it into a pool and a hidden-NPI test (see [Real source records](#real-source-records-extract)) |
+| `datacli.py` | The `npifinder-data` command (`build`, its `nppes` and `synth` steps, and `extract`; see [Real registry data](#real-registry-data-nppes)) |
 | `reference/` | `nucc_taxonomy_26_1.csv`, the taxonomy-code-to-specialty list for `--taxonomy-map` |
-| `scripts/` | `check.py` (every gate) and `compare_fractions.py` (the same run at several registry sample sizes) |
+| `scripts/` | `check.py` (every gate), `compare_fractions.py` (the same run at several registry sample sizes) and `density_study.py` (noise and records-per-provider sweep, and the repeated-error stress; see [docs/density_study.md](docs/density_study.md)) |
 | `audit.py` | The audit trail of a run: one row per record (outcome, reason, run, registry fingerprint), a run summary, and `compare_runs` to flag drift against the previous run |
 | `review.py` | The review queue a person fills in, `apply_reviews` to check and apply it, the spot-check estimate of the wrong rate, and the labels file |
 | `reviewcli.py` | The `npifinder-review` command (`queue`, `apply`; see [Review and audit](#review-and-audit)) |
@@ -133,7 +135,7 @@ npifinder-data synth registry.csv data/ --seed 1
 
 `nppes` keeps individual providers (not organizations) with a valid NPI, a name and a US practice address, streams the file in chunks, and writes the `npi_registry.csv` layout. `--fraction`, `--limit` and `--seed` take a repeatable sample. NPPES carries taxonomy codes, not specialty names, so `specialty` holds the code unless you pass `--taxonomy-map` (a CSV with `code` and `specialty`). `reference/nucc_taxonomy_26_1.csv` is that file for all 883 codes of the NUCC Health Care Provider Taxonomy version 26.1 (July 2026), with names written as `Classification, Specialization` (for example `Internal Medicine, Cardiovascular Disease`); NUCC publishes a new version in January and July, and a code missing from the file stays as the code. The column names come from the CMS data dictionary, and the reader names any it cannot find.
 
-`synth` writes the source records for any registry: 60 source systems in three quality tiers, movers, surname changes, wrong and mistyped NPIs, and the messier habits of real systems (first and last name swapped, "Last, First" in one field, accents, hyphenated surnames cut short, a broad specialty label such as "Internal Medicine" where the registry says "Internal Medicine, Cardiovascular Disease", a blank city), the two held-out test sets, the answer keys and labelled pairs. The noise levels (`NoiseLevels` in `synth.py`, by quality tier) are our guesses; the registry side is real, the records are not. The records are built from the registry's own details, so the registry approaches still find them easily; only real source records would test that.
+`synth` writes the source records for any registry (dated from 2021 to 2026 and never after `NoiseLevels.as_of`, which defaults to 21 December 2026 so that a seed still gives the same data): 60 source systems in three quality tiers, movers, surname changes, wrong and mistyped NPIs, and the messier habits of real systems (first and last name swapped, "Last, First" in one field, accents, hyphenated surnames cut short, a broad specialty label such as "Internal Medicine" where the registry says "Internal Medicine, Cardiovascular Disease", a blank city), the two held-out test sets, the answer keys and labelled pairs. The noise levels (`NoiseLevels` in `synth.py`, by quality tier) are our guesses; the registry side is real, the records are not. The records are built from the registry's own details, so the registry approaches still find them easily; only real source records would test that.
 
 A small sample keeps few providers with the same name or address, which flatters the matchers. To see how much, run the same steps at several sample sizes with `python scripts/compare_fractions.py <zip> --fractions 0.05 0.25` (it writes `data_compare/`, which is git-ignored).
 
@@ -150,6 +152,31 @@ Results on a real registry (3 states, `--fraction 0.05 --seed 1` with the taxono
 | ml-distant | 97.0% / 99.7% | 94.3% / 100% |
 
 Read this with the caveat above: the source records are simulated.
+
+## Real source records (extract)
+
+`synth` invents the source records. To score the matchers on real ones, `extract` reads a CSV of real records under their own column names and writes the same data folder. Nothing leaves the machine: run it where the data lives.
+
+```powershell
+npifinder-data extract perspecta_sample.csv registry.csv data_real/ --mapping columns.json --hidden 400
+npifinder --data-dir data_real/
+```
+
+`columns.json` maps the extract's column to ours, for example `{"ProviderNPI": "npi", "Addr1": "address", "Zip5": "zip"}`. The targets are the columns of `source_records.csv`; a column not named keeps its name, so an extract that already uses our names needs no mapping. `npi`, `first_name` and `last_name` must be supplied; other missing columns are blank, `record_id` is numbered if absent, and the NPI keeps its digits only (`1234567893.0` becomes `1234567893`).
+
+Real records carry one answer that needs no labelling: the NPI they already have. Records whose NPI is well formed and found in the registry are the candidates. `--hidden` of them (at most half, so a pool is left; `--seed` repeats the choice) have the NPI blanked and go to `hidden_npi_test.csv`, with the true NPI in `answer_key.csv`. Everything else stays in the pool. Records with a missing, mistyped or unregistered NPI have no known answer, so `no_npi_test.csv` has no rows and `npifinder` reports "no records" for that test; score those cases with the review queue or hand labels.
+
+The whole extract is read into memory. For volumes beyond a few million records use a sample, or run the matcher where the data is processed in parallel.
+
+## Very large volumes (scale)
+
+`synth` and `extract` hold everything in memory. `scale` writes the same seven files a chunk of providers at a time, so memory follows `--chunk-records`, not the volume:
+
+```powershell
+npifinder-data scale registry.csv data_big/ --records-per-provider 30 --systems 600 --chunk-records 200000
+```
+
+The volume is the registry's providers times `--coverage` times the mean records per provider, spread over `--systems` source systems (600 stands in for Perspecta's 600+ databases). About 250 million records over the roughly 8 million individual providers in NPPES is 30 each. The two test sets come from the first chunk; there are no labelled pairs, so `ml-labelled` cannot run on it. Generation runs at about 19,000 records a second on one core, so 250 million takes several hours. The matchers still load the pool into memory, so use this to size a partitioned run, not to run `npifinder` on the whole volume.
 
 ## Run
 

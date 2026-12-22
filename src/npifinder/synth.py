@@ -24,12 +24,15 @@ How a provider becomes records:
 
 from __future__ import annotations
 
+import csv
+import json
 import random
 import re
 import string
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -88,6 +91,11 @@ def _chance(share: float, rng: random.Random) -> bool:
     return share > 0.0 and rng.random() < share
 
 
+# A fixed date, not today's, so the same registry and seed always give the same dataset.
+DEFAULT_AS_OF = date(2026, 12, 21)
+_FIRST_YEAR = 2021
+
+
 @dataclass(frozen=True)
 class NoiseLevels:
     """
@@ -116,6 +124,8 @@ class NoiseLevels:
         blank_city_share: By tier, the share with no city.
         hyphen_drop_share: In tiers B and C, the share of hyphenated surnames written
             with the first part only.
+        as_of: The latest date a record can carry, as if the data were pulled on that
+            day. Records are dated from 2021 to 2026 and never after this date.
     """
 
     systems: int = 60
@@ -143,6 +153,7 @@ class NoiseLevels:
     )
     blank_city_share: dict[str, float] = field(default_factory=_tiers(0.0, 0.0, 0.05))
     hyphen_drop_share: float = 0.25
+    as_of: date = DEFAULT_AS_OF
 
     def __post_init__(self) -> None:
         """Reject values that cannot be used, naming the field."""
@@ -169,6 +180,8 @@ class NoiseLevels:
             raise SynthError("record_weights needs one weight per record count")
         if self.systems < 1:
             raise SynthError("systems must be at least 1")
+        if self.as_of < date(_FIRST_YEAR, 1, 1):
+            raise SynthError(f"as_of must be in {_FIRST_YEAR} or later")
 
 
 @dataclass(frozen=True)
@@ -396,10 +409,20 @@ def _npi_field(
     return "", "missing"
 
 
-def _source_date(rng: random.Random) -> str:
-    """A date between 2021 and 2026."""
-    year = rng.randint(2021, 2026)
-    return f"{year}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}"
+def _source_date(rng: random.Random, as_of: date) -> str:
+    """
+    A date from 2021 to 2026, never after ``as_of``.
+
+    It always makes the same three draws, so the dates are the only thing a different
+    ``as_of`` changes. A pick after ``as_of`` moves back a year at a time, and stops at
+    ``as_of`` itself if it reaches 2021 first.
+    """
+    picked = date(
+        _FIRST_YEAR + rng.randint(0, 5), rng.randint(1, 12), rng.randint(1, 28)
+    )
+    while picked > as_of and picked.year > _FIRST_YEAR:
+        picked = picked.replace(year=picked.year - 1)
+    return min(picked, as_of).isoformat()
 
 
 # ------------------------------------------------------------------ providers
@@ -534,7 +557,7 @@ def _one_record(
         **_name_fields(person, tier, noise, rng),
         "specialty": specialty,
         **_address_fields(_site_for(person, noise, rng), tier, noise, rng),
-        "source_date": _source_date(rng),
+        "source_date": _source_date(rng, noise.as_of),
     }
     return record, status
 
@@ -553,17 +576,27 @@ def _truth(person: Provider, record: Row, status: str) -> Row:
 
 
 def _all_records(
-    people: list[Provider], noise: NoiseLevels, rng: random.Random
+    people: list[Provider],
+    noise: NoiseLevels,
+    rng: random.Random,
+    *,
+    systems: list[tuple[str, str]] | None = None,
+    start: int = 0,
 ) -> tuple[list[Row], list[Row]]:
-    """Every record, and the matching answer-key rows, before any split."""
-    systems = _systems(noise, rng)
+    """
+    Every record, and the matching answer-key rows, before any split.
+
+    ``systems`` fixes the source systems (drawn here when ``None``), and ``start`` is
+    the number of records already written, so ids continue across chunks.
+    """
+    systems = _systems(noise, rng) if systems is None else systems
     records: list[Row] = []
     truth: list[Row] = []
     for person in people:
         count = rng.choices(noise.record_counts, noise.record_weights)[0]
         for system in rng.sample(systems, count):
             record, status = _one_record(person, system, people, noise, rng)
-            record["record_id"] = f"R{len(records) + 1:06d}"
+            record["record_id"] = f"R{start + len(records) + 1:06d}"
             records.append(record)
             truth.append(_truth(person, record, status))
     return records, truth
@@ -834,6 +867,154 @@ def synthesize(
         pool_truth=answers(pool_t),
         labelled_pairs=rows_to_frame(PAIR_COLUMNS, pair_rows),
     )
+
+
+@dataclass(frozen=True)
+class StreamSummary:
+    """What ``synthesize_stream`` wrote: providers, records (all files) and chunks."""
+
+    providers: int
+    records: int
+    chunks: int
+
+
+def volume_noise(records_per_provider: int, *, systems: int = 600) -> NoiseLevels:
+    """
+    Noise levels for a volume where each provider appears in many source systems.
+
+    About 250 million records over the roughly 8 million individual providers in
+    NPPES is some 30 records each, across 600+ source databases.
+
+    Args:
+        records_per_provider: Mean records per provider (at least 1).
+        systems: Number of source systems; raised if too few for the largest count.
+    """
+    if records_per_provider < 1:
+        raise SynthError("records_per_provider must be at least 1")
+    mean = records_per_provider
+    shares: dict[int, float] = {}
+    for count, weight in (
+        (max(1, mean // 2), 0.3),
+        (mean, 0.4),
+        (mean + mean // 2, 0.3),
+    ):
+        shares[count] = shares.get(count, 0.0) + weight
+    counts = tuple(sorted(shares))
+    return NoiseLevels(
+        systems=max(systems, max(counts) + 1),
+        record_counts=counts,
+        record_weights=tuple(shares[c] for c in counts),
+    )
+
+
+def _write_rows(
+    path: Path, columns: list[str], rows: list[Row], *, first: bool
+) -> None:
+    """Write ``rows`` to ``path`` (with a header if ``first``), else append."""
+    with path.open("w" if first else "a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle, fieldnames=columns, extrasaction="ignore", lineterminator="\n"
+        )
+        if first:
+            writer.writeheader()
+        writer.writerows(rows)
+
+
+def synthesize_stream(
+    registry: pd.DataFrame,
+    directory: Path,
+    *,
+    seed: int = 0,
+    coverage: float = 0.85,
+    hidden: int = 400,
+    no_npi: int = 300,
+    chunk_records: int = 200_000,
+    noise: NoiseLevels | None = None,
+) -> StreamSummary:
+    """
+    Write a dataset too large to hold in memory, one chunk of providers at a time.
+
+    The records, answer keys and tests follow ``synthesize``, but each chunk is written
+    and dropped, so memory depends on ``chunk_records``, not on the volume. The two test
+    sets are drawn from the first chunk; every other record goes to the pool. There are
+    no labelled pairs (the file has only its header), so ``ml-labelled`` cannot run.
+    Source systems are fixed for the whole run.
+
+    Args:
+        registry: Rows in the ``npi_registry.csv`` layout. The volume is
+            ``len(registry) * coverage`` providers times the mean records per provider
+            in ``noise`` (see ``volume_noise``).
+        directory: Where the seven CSV files go.
+        seed: Same registry and seed give the same files.
+        coverage: Share of registry providers that get source records.
+        hidden: Hidden-NPI test records (as in ``synthesize``).
+        no_npi: No-NPI test records (as in ``synthesize``).
+        chunk_records: Records to build before writing them out.
+        noise: How messy the records are; ``NoiseLevels()`` by default.
+
+    Returns:
+        The provider, record and chunk counts, also saved as ``scale_summary.json``.
+
+    Raises:
+        SynthError: A size is out of range, or a provider can have more records than
+            there are source systems.
+    """
+    _check_sizes(coverage, hidden, no_npi, 0)
+    if chunk_records < 1:
+        raise SynthError(f"chunk_records must be at least 1, not {chunk_records}")
+    noise = noise or NoiseLevels()
+    if max(noise.record_counts) > noise.systems:
+        raise SynthError("a provider can have more records than there are systems")
+    rows = _check_registry(registry)
+    rng = random.Random(seed)  # noqa: S311  (reproducible noise, not security)
+    people = _providers(rows, coverage, noise, rng)
+    systems = _systems(noise, rng)
+    mean = sum(
+        c * w for c, w in zip(noise.record_counts, noise.record_weights, strict=True)
+    )
+    step = max(1, int(chunk_records / mean))
+    directory.mkdir(parents=True, exist_ok=True)
+    written = chunks = 0
+    for first in range(0, len(people), step):
+        records, truth = _all_records(
+            people[first : first + step], noise, rng, systems=systems, start=written
+        )
+        key = {t["record_id"]: t for t in truth}
+        pool = records
+        if chunks == 0:
+            tagged = [
+                {**r, "_provider": key[r["record_id"]]["true_provider_id"]}
+                for r in records
+            ]
+            pool, hidden_rows, none_rows = _split(tagged, truth, hidden, no_npi, rng)
+            tests = {"hidden_npi_test": hidden_rows, "no_npi_test": none_rows}
+            for name, test_rows in tests.items():
+                _write_rows(
+                    directory / f"{name}.csv", SOURCE_COLUMNS, test_rows, first=True
+                )
+            held = [key[r["record_id"]] for r in hidden_rows + none_rows]
+            _write_rows(
+                directory / "answer_key.csv", ANSWER_KEY_COLUMNS, held, first=True
+            )
+        _write_rows(
+            directory / "source_records.csv", SOURCE_COLUMNS, pool, first=chunks == 0
+        )
+        pool_truth = [key[r["record_id"]] for r in pool]
+        _write_rows(
+            directory / "pool_truth.csv",
+            ANSWER_KEY_COLUMNS,
+            pool_truth,
+            first=chunks == 0,
+        )
+        written += len(records)
+        chunks += 1
+    registry.to_csv(directory / "npi_registry.csv", index=False)
+    _write_rows(directory / "labelled_pairs.csv", PAIR_COLUMNS, [], first=True)
+    summary = StreamSummary(providers=len(people), records=written, chunks=chunks)
+    (directory / "scale_summary.json").write_text(
+        json.dumps(summary.__dict__, indent=2) + "\n", encoding="utf-8"
+    )
+    return summary
 
 
 def write_dataset(data: Dataset, directory: Path) -> None:

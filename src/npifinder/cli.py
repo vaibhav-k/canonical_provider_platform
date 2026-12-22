@@ -20,7 +20,7 @@ from .evaluate import (
 )
 from .learned import MODELS
 from .llm import AzureClient, BudgetedClient, check_deployments
-from .matchers import ensemble_plus, top_across
+from .matchers import Matcher, ensemble_plus, top_across
 from .pipeline import (
     APPROACHES,
     AZURE_APPROACHES,
@@ -281,6 +281,26 @@ def _apply_stress(
     return stressed.registry, stressed.pool, stressed.tests
 
 
+def _score_tests(
+    approach: str,
+    matcher: Matcher,
+    tests: dict[str, pd.DataFrame],
+    answer_key: pd.DataFrame,
+    registry: pd.DataFrame,
+    args: argparse.Namespace,
+) -> None:
+    """Score one approach on each test file, skipping a file with no records."""
+    for test_name, records in tests.items():
+        print(f"\n== {approach} on {test_name}")
+        if records.empty:
+            print(f"{test_name}: no records")
+            continue
+        decided = _report(matcher.predict(records), answer_key, registry, args)
+        if args.output_dir:
+            args.output_dir.mkdir(parents=True, exist_ok=True)
+            decided.to_csv(args.output_dir / f"{approach}_{test_name}.csv", index=False)
+
+
 def main(argv: list[str] | None = None) -> None:
     """
     Run the chosen approaches on both test files and print the results.
@@ -329,15 +349,7 @@ def main(argv: list[str] | None = None) -> None:
             min_margin=args.min_margin,
             adjudicator=settings.adjudicator if settings else None,
         )
-        for test_name, records in tests.items():
-            raw = matcher.predict(records)
-            print(f"\n== {approach} on {test_name}")
-            decided = _report(raw, data["answer_key"], registry, args)
-            if args.output_dir:
-                args.output_dir.mkdir(parents=True, exist_ok=True)
-                decided.to_csv(
-                    args.output_dir / f"{approach}_{test_name}.csv", index=False
-                )
+        _score_tests(approach, matcher, tests, data["answer_key"], registry, args)
         if getattr(matcher, "stopped_early", False):
             print(
                 "warning: request budget used up; the rest kept their base predictions"

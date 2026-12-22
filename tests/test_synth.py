@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -20,6 +21,7 @@ from npifinder.schema import (
 )
 from npifinder.stress import as_dicts, rows_to_frame
 from npifinder.synth import (
+    DEFAULT_AS_OF,
     Dataset,
     NoiseLevels,
     SynthError,
@@ -317,3 +319,48 @@ def test_nonsense_sizes_are_a_plain_error_not_a_traceback(
 ) -> None:
     with pytest.raises(SynthError, match=next(iter(options))):
         synthesize(make_registry(60), seed=1, **options)  # type: ignore[arg-type]
+
+
+def _all_dates(data: Dataset) -> list[str]:
+    tables = (data.source_records, data.hidden_npi_test, data.no_npi_test)
+    return [d for table in tables for d in table["source_date"].tolist()]
+
+
+def test_no_record_is_dated_after_the_default_as_of_date() -> None:
+    data = synthesize(make_registry(2000), seed=4, hidden=100, no_npi=100, pairs=10)
+    dates = _all_dates(data)
+    assert max(dates) <= DEFAULT_AS_OF.isoformat()
+    assert min(dates) >= "2021-01-01"
+
+
+def test_a_custom_as_of_date_caps_every_record() -> None:
+    noise = NoiseLevels(as_of=date(2022, 6, 30))
+    data = synthesize(make_registry(2000), seed=4, noise=noise, hidden=50, no_npi=50)
+    dates = _all_dates(data)
+    assert max(dates) <= "2022-06-30"
+    assert min(dates) >= "2021-01-01"
+
+
+def test_the_as_of_date_changes_only_the_dates() -> None:
+    registry = make_registry(300)
+    late = synthesize(registry, seed=5, hidden=20, no_npi=20, pairs=10)
+    early = synthesize(
+        registry,
+        seed=5,
+        hidden=20,
+        no_npi=20,
+        pairs=10,
+        noise=NoiseLevels(as_of=date(2022, 6, 30)),
+    )
+
+    def undated(table: pd.DataFrame) -> list[dict[str, str]]:
+        _, rows = as_dicts(table)
+        return [{k: v for k, v in r.items() if k != "source_date"} for r in rows]
+
+    assert undated(late.source_records) == undated(early.source_records)
+    assert late.answer_key.equals(early.answer_key)
+
+
+def test_an_as_of_date_before_the_first_record_year_is_refused() -> None:
+    with pytest.raises(SynthError, match="as_of"):
+        NoiseLevels(as_of=date(2020, 12, 31))

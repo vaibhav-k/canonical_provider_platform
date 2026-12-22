@@ -102,6 +102,43 @@ class BlockIndex:
         return sorted(found)
 
 
+# A row counts as evidence for its NPI when it scores within this of the best row.
+VOTE_WINDOW = 0.05
+# How much lower an outvoted rival NPI is ranked.
+VOTE_DISCOUNT = 0.1
+# The leader must have this many times a rival's votes to outrank it.
+VOTE_RATIO = 3.0
+
+
+def _votes(npis: list[str], scores: list[float]) -> dict[str, int]:
+    """Count, for each NPI, the rows that score within ``VOTE_WINDOW`` of the best."""
+    floor = max(scores) - VOTE_WINDOW
+    counts: dict[str, int] = {}
+    for npi, score in zip(npis, scores, strict=True):
+        if score >= floor:
+            counts[npi] = counts.get(npi, 0) + 1
+    return counts
+
+
+def _rank_by_votes(
+    ranked: list[tuple[str, float, Row]], votes: dict[str, int], ratio: float
+) -> list[tuple[str, float, Row]]:
+    """
+    Order NPIs best first, lowering any rival that the leader clearly outnumbers.
+
+    The leader is the best score, then the most votes, then the lowest NPI, so the
+    result never depends on row order. Its score is reported unchanged.
+    """
+    ordered = sorted(ranked, key=lambda r: (-r[1], -votes.get(r[0], 0), r[0]))
+    lead_votes = votes.get(ordered[0][0], 0)
+    adjusted = [ordered[0]]
+    for npi, score, row in ordered[1:]:
+        rival_votes = votes.get(npi, 0)
+        outvoted = rival_votes > 0 and lead_votes >= ratio * rival_votes
+        adjusted.append((npi, score - VOTE_DISCOUNT if outvoted else score, row))
+    return sorted(adjusted, key=lambda r: (-r[1], r[0]))
+
+
 # What ``top_candidates`` returns: ``record_id`` to ``(npi, score, reference row)``.
 Candidates = dict[str, list[tuple[str, float, Row]]]
 
@@ -130,6 +167,7 @@ class ReferenceMatcher:
         address_col: str = "address",
         weights: dict[str, float] | None = None,
         scorer: BatchScorer | None = None,
+        vote_ratio: float = 0.0,
     ) -> None:
         """
         Prepare the reference rows and their blocking index.
@@ -142,8 +180,14 @@ class ReferenceMatcher:
                 given.
             scorer: Scores one record against many candidates; defaults to the
                 hand-weighted rule scorer.
+            vote_ratio: Evidence counting, off at 0. When the best NPI is backed by at
+                least this many times as many near-best rows as a rival NPI, the rival
+                is treated as a probable data error and ranked ``VOTE_DISCOUNT``
+                lower. This lets a provider with many records outrank one stray
+                record that carries someone else's NPI. Equal support stays a tie.
         """
         self.name = name
+        self._vote_ratio = vote_ratio
         prepared = prepare(reference, address_col)
         self._kept = [i for i, row in enumerate(prepared) if row["npi"]]
         self._rows = [prepared[i] for i in self._kept]
@@ -182,15 +226,15 @@ class ReferenceMatcher:
             for i in self._blocks.candidates(record)
             if same_state(record, self._rows[i])
         ]
+        scores = self._scorer(record, candidates) if candidates else []
         best_by_npi: dict[str, tuple[float, Row]] = {}
-        for row, score in zip(
-            candidates,
-            self._scorer(record, candidates) if candidates else [],
-            strict=True,
-        ):
+        for row, score in zip(candidates, scores, strict=True):
             if score > best_by_npi.get(row["npi"], (-1.0, row))[0]:
                 best_by_npi[row["npi"]] = (score, row)
         ranked = [(npi, score, row) for npi, (score, row) in best_by_npi.items()]
+        if self._vote_ratio > 0 and len(ranked) > 1:
+            votes = _votes([row["npi"] for row in candidates], scores)
+            return _rank_by_votes(ranked, votes, self._vote_ratio)
         return sorted(ranked, key=lambda item: (-item[1], item[0]))
 
     def _best_two(self, record: Row) -> tuple[tuple[str, float] | None, float]:
@@ -336,7 +380,10 @@ def registry_matcher(
 
 
 def pool_matcher(
-    pool: pd.DataFrame, scorer: BatchScorer | None = None, name: str = "pool"
+    pool: pd.DataFrame,
+    scorer: BatchScorer | None = None,
+    name: str = "pool",
+    vote_ratio: float = 0.0,
 ) -> ReferenceMatcher:
     """
     Propagate NPIs from other source records that carry a valid one.
@@ -349,13 +396,14 @@ def pool_matcher(
         pool: Source records, some with a valid NPI. Others are ignored as references.
         scorer: Optional replacement for the rule scorer (for example a learned one).
         name: Reported as ``method``.
+        vote_ratio: Evidence counting; see ``ReferenceMatcher``. Off at 0.
     """
     has_valid_npi = pool["npi"].map(is_valid_npi).to_numpy(dtype=bool)
     # Column by column, for the same stub-version reason as in registry_reference.
     valid = pd.DataFrame(
         {str(c): pool[c].to_numpy()[has_valid_npi] for c in pool.columns}
     )
-    return ReferenceMatcher(name, valid, scorer=scorer)
+    return ReferenceMatcher(name, valid, scorer=scorer, vote_ratio=vote_ratio)
 
 
 def prediction_lookup(pred: pd.DataFrame) -> dict[str, tuple[str, float, float]]:
@@ -504,7 +552,9 @@ class EnsemblePlus:
         return [self.registry, self.pool]
 
 
-def ensemble_plus(registry: pd.DataFrame, pool: pd.DataFrame) -> EnsemblePlus:
+def ensemble_plus(
+    registry: pd.DataFrame, pool: pd.DataFrame, votes: bool = False
+) -> EnsemblePlus:
     """
     Build the improved rule-based matcher: registry and pool with the plus scorer.
 
@@ -516,15 +566,20 @@ def ensemble_plus(registry: pd.DataFrame, pool: pd.DataFrame) -> EnsemblePlus:
     Args:
         registry: One row per NPI.
         pool: Source records; those with a valid NPI are used as a reference.
+        votes: Count the evidence behind each NPI in the pool (see
+            ``ReferenceMatcher``) and name the ensemble ``ensemble-vote``.
 
     Returns:
         The two matchers and the ensemble named ``ensemble-plus``.
     """
     scorer = rule_scorer(plus=True)
     registry_side = registry_matcher(registry, scorer)
-    pool_side = pool_matcher(pool, scorer)
+    pool_side = pool_matcher(pool, scorer, vote_ratio=VOTE_RATIO if votes else 0.0)
     return EnsemblePlus(
         registry=registry_side,
         pool=pool_side,
-        ensemble=EnsembleMatcher([registry_side, pool_side], name="ensemble-plus"),
+        ensemble=EnsembleMatcher(
+            [registry_side, pool_side],
+            name="ensemble-vote" if votes else "ensemble-plus",
+        ),
     )

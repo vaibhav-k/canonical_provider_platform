@@ -37,7 +37,7 @@ from .npi import is_valid_npi
 from .settings import AdjudicatorSettings
 
 # Approaches that use the hand-weighted rules.
-RULE_APPROACHES = ("registry", "pool", "ensemble", "ensemble-plus")
+RULE_APPROACHES = ("registry", "pool", "ensemble", "ensemble-plus", "ensemble-vote")
 # Approaches that train a classifier to do the scoring.
 ML_APPROACHES = ("ml-labelled", "ml-distant")
 # The ensemble-plus predictions with a learned estimate of whether each is right.
@@ -100,6 +100,17 @@ def _build_azure(
     )
 
 
+def _build_rule(approach: str, pool: pd.DataFrame, registry: pd.DataFrame) -> Matcher:
+    """Build one of the ``RULE_APPROACHES``."""
+    if approach == "registry":
+        return registry_matcher(registry)
+    if approach == "pool":
+        return pool_matcher(pool)
+    if approach == "ensemble":
+        return EnsembleMatcher([registry_matcher(registry), pool_matcher(pool)])
+    return ensemble_plus(registry, pool, votes=approach == "ensemble-vote").ensemble
+
+
 def build_matcher(
     approach: str,
     pool: pd.DataFrame,
@@ -120,6 +131,8 @@ def build_matcher(
     * ``ensemble``: registry and pool together, with the rule scorer.
     * ``ensemble-plus``: the ensemble with the improved rule scorer (vetoes, and
       explained moves and name changes).
+    * ``ensemble-vote``: ensemble-plus, but the pool counts the records behind each NPI,
+      so one stray record carrying another provider's NPI no longer blocks an answer.
     * ``ml-labelled``: the ensemble with a classifier trained on ``labelled_pairs``.
     * ``ml-distant``: the same, trained from pool records that already carry a valid
       NPI, so it needs no hand labels.
@@ -155,14 +168,8 @@ def build_matcher(
         ValueError: For an unknown approach or model, for ``ml-labelled`` without
             ``labelled_pairs``, or for an Azure approach without ``client``.
     """
-    if approach == "registry":
-        return registry_matcher(registry)
-    if approach == "pool":
-        return pool_matcher(pool)
-    if approach == "ensemble":
-        return EnsembleMatcher([registry_matcher(registry), pool_matcher(pool)])
-    if approach == "ensemble-plus":
-        return ensemble_plus(registry, pool).ensemble
+    if approach in RULE_APPROACHES:
+        return _build_rule(approach, pool, registry)
     if approach in ML_APPROACHES:
         if model not in MODELS:
             raise ValueError(f"Unknown model {model!r}; choose from {MODELS}")

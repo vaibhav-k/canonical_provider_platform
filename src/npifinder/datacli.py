@@ -24,14 +24,27 @@ them into names.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
 
+from .extract import (
+    ExtractError,
+    build_extract_dataset,
+    read_mapping,
+    standardize,
+)
 from .nppes import NppesError, read_nppes
 from .pipeline import read_csv
 from .stress import as_dicts
-from .synth import SynthError, synthesize, write_dataset
+from .synth import (
+    SynthError,
+    synthesize,
+    synthesize_stream,
+    volume_noise,
+    write_dataset,
+)
 
 # The NUCC list in the repository; ``build`` uses it unless told otherwise.
 DEFAULT_TAXONOMY = (
@@ -43,10 +56,12 @@ def build_parser() -> argparse.ArgumentParser:
     """Define the subcommands and their options."""
     parser = argparse.ArgumentParser(prog="npifinder-data", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    _help = "data directory to write"
+    _registry_csv = "registry CSV (from nppes)"
 
     build = commands.add_parser("build", help="NPPES download to a data directory")
     build.add_argument("source", type=Path, help="NPPES zip or npidata_pfile_*.csv")
-    build.add_argument("output", type=Path, help="data directory to write")
+    build.add_argument("output", type=Path, help=_help)
     build.add_argument("--states", nargs="+", default=[], help="keep these states")
     build.add_argument("--fraction", type=float, default=0.05, help="share to keep")
     build.add_argument("--taxonomy-map", type=Path, default=DEFAULT_TAXONOMY)
@@ -62,9 +77,36 @@ def build_parser() -> argparse.ArgumentParser:
     nppes.add_argument("--taxonomy-map", type=Path, help="CSV: code,specialty")
 
     synth = commands.add_parser("synth", help="write source records for a registry")
-    synth.add_argument("registry", type=Path, help="registry CSV (from nppes)")
-    synth.add_argument("output", type=Path, help="data directory to write")
+    synth.add_argument("registry", type=Path, help=_registry_csv)
+    synth.add_argument("output", type=Path, help=_help)
     _add_record_options(synth, seed=0)
+
+    scale = commands.add_parser(
+        "scale", help="write a very large dataset, a chunk at a time"
+    )
+    scale.add_argument("registry", type=Path, help=_registry_csv)
+    scale.add_argument("output", type=Path, help=_help)
+    scale.add_argument("--records-per-provider", type=int, default=30)
+    scale.add_argument("--systems", type=int, default=600)
+    scale.add_argument("--chunk-records", type=int, default=200_000)
+    scale.add_argument("--seed", type=int, default=1)
+    scale.add_argument("--coverage", type=float, default=0.85)
+    scale.add_argument("--hidden", type=int, default=400)
+    scale.add_argument("--no-npi", type=int, default=300)
+
+    extract = commands.add_parser(
+        "extract", help="a real provider extract to a data directory"
+    )
+    extract.add_argument("source", type=Path, help="the extract, as a CSV")
+    extract.add_argument("registry", type=Path, help=_registry_csv)
+    extract.add_argument("output", type=Path, help=_help)
+    extract.add_argument(
+        "--mapping",
+        type=Path,
+        help="JSON object: the extract's column name to ours (default: same names)",
+    )
+    extract.add_argument("--hidden", type=int, default=400)
+    extract.add_argument("--seed", type=int, default=1)
     return parser
 
 
@@ -137,6 +179,53 @@ def _run_build(args: argparse.Namespace) -> None:
     _write_records(registry, args)
 
 
+def _run_scale(args: argparse.Namespace) -> None:
+    """Handle the ``scale`` subcommand."""
+    summary = synthesize_stream(
+        read_csv(args.registry),
+        args.output,
+        seed=args.seed,
+        coverage=args.coverage,
+        hidden=args.hidden,
+        no_npi=args.no_npi,
+        chunk_records=args.chunk_records,
+        noise=volume_noise(args.records_per_provider, systems=args.systems),
+    )
+    print(
+        f"Wrote {summary.records:,} records for {summary.providers:,} providers "
+        f"in {summary.chunks:,} chunks to {args.output}"
+    )
+
+
+def _run_extract(args: argparse.Namespace) -> None:
+    """Handle the ``extract`` subcommand."""
+    mapping = read_mapping(args.mapping) if args.mapping else {}
+    records = standardize(read_csv(args.source), mapping)
+    data = build_extract_dataset(
+        records, read_csv(args.registry), hidden=args.hidden, seed=args.seed
+    )
+    write_dataset(data, args.output)
+    status = data.pool_truth["npi_status"].value_counts().to_dict()
+    print(
+        f"Wrote {len(data.source_records):,} pool records and "
+        f"{len(data.hidden_npi_test):,} held out for the hidden-NPI test to "
+        f"{args.output}. Pool NPIs: {status.get('valid', 0):,} verified, "
+        f"{status.get('missing', 0):,} missing, "
+        f"{status.get('invalid_checksum', 0):,} bad check digit, "
+        f"{status.get('not_in_registry', 0):,} not in the registry. "
+        "There is no no-NPI test: those records have no known answer."
+    )
+
+
+COMMANDS: dict[str, Callable[[argparse.Namespace], None]] = {
+    "nppes": _run_nppes,
+    "build": _run_build,
+    "synth": _run_synth,
+    "extract": _run_extract,
+    "scale": _run_scale,
+}
+
+
 def main(argv: list[str] | None = None) -> None:
     """
     Run one of the data commands.
@@ -149,11 +238,6 @@ def main(argv: list[str] | None = None) -> None:
     """
     args = build_parser().parse_args(argv)
     try:
-        if args.command == "nppes":
-            _run_nppes(args)
-        elif args.command == "build":
-            _run_build(args)
-        else:
-            _run_synth(args)
-    except (FileNotFoundError, NppesError, SynthError) as exc:
+        COMMANDS[args.command](args)
+    except (FileNotFoundError, NppesError, SynthError, ExtractError) as exc:
         raise SystemExit(str(exc)) from exc

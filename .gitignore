@@ -17,3 +17,5 @@ coverage.xml
 docs/*.pptx
 docs/*Speaker_Script.md
 data_compare/
+data*/
+decks/
