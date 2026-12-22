@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Provider review screen mock</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#B3261E}a:hover{color:#8C1D17}
+.cmp{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.cmp th,.cmp td{padding:10px 12px;border-bottom:1px solid #E3E3E3;text-align:left;vertical-align:top}
+</style>
+</head>
+<body>
+<div style="font-family: 'Open Sans', sans-serif; color: #222; background: #F6F6F6; font-size: 14px; line-height: 1.45; min-height: 840px">
+<header style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 24px; background: #FFFFFF; border-bottom: 1px solid #E3E3E3">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px">
+<h1 style="margin: 0; font-size: 20px; font-weight: 600; color: #B3261E">Provider review</h1>
+<span style="color: #5F5F5F">Mock-up with sample data</span>
+</div>
+<div style="display: flex; align-items: center; gap: 16px">
+<span>Signed in: <strong>A. Sample</strong>, Reviewer</span>
+<button type="button" style="min-height: 44px; padding: 0 16px; background: #FFFFFF; border: 1px solid #BDBDBD; border-radius: 6px; font: inherit">Sign out</button>
+</div>
+</header>
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; padding: 20px 24px">
+
+<nav aria-label="Review queue" style="flex: 1 1 300px; max-width: 360px; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 16px">Queue: 18 open cases</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" aria-pressed="false" style="min-height: 44px; padding: 0 12px; border: 1px solid #BDBDBD; background: #FFFFFF; border-radius: 6px; font: inherit">All 18</button>
+<button type="button" aria-pressed="true" style="min-height: 44px; padding: 0 12px; border: 1px solid #B3261E; background: #B3261E; color: #FFFFFF; border-radius: 6px; font: inherit; font-weight: 600">Close rivals 7</button>
+<button type="button" aria-pressed="false" style="min-height: 44px; padding: 0 12px; border: 1px solid #BDBDBD; background: #FFFFFF; border-radius: 6px; font: inherit">Low score 6</button>
+<button type="button" aria-pressed="false" style="min-height: 44px; padding: 0 12px; border: 1px solid #BDBDBD; background: #FFFFFF; border-radius: 6px; font: inherit">No candidate 3</button>
+<button type="button" aria-pressed="false" style="min-height: 44px; padding: 0 12px; border: 1px solid #BDBDBD; background: #FFFFFF; border-radius: 6px; font: inherit">Deactivated NPI 2</button>
+</div>
+<div style="display: flex; flex-direction: column; background: #FFFFFF; border: 1px solid #E3E3E3; border-radius: 8px; overflow: hidden">
+<button type="button" aria-current="true" style="text-align: left; padding: 12px 14px; border: 0; border-bottom: 1px solid #E3E3E3; background: #FBECEB; font: inherit"><strong>Jordan Rivera</strong><br><span style="color: #555">Case 1042 · Austin, TX · top score 0.91</span></button>
+<button type="button" style="text-align: left; padding: 12px 14px; border: 0; border-bottom: 1px solid #E3E3E3; background: #FFFFFF; font: inherit"><strong>Priya Natarajan</strong><br><span style="color: #555">Case 1043 · Tulsa, OK · top score 0.90</span></button>
+<button type="button" style="text-align: left; padding: 12px 14px; border: 0; border-bottom: 1px solid #E3E3E3; background: #FFFFFF; font: inherit"><strong>Marcus Bell</strong><br><span style="color: #555">Case 1047 · Little Rock, AR · top score 0.89</span></button>
+<button type="button" style="text-align: left; padding: 12px 14px; border: 0; border-bottom: 1px solid #E3E3E3; background: #FFFFFF; font: inherit"><strong>Elena Kovacs</strong><br><span style="color: #555">Case 1051 · Dallas, TX · top score 0.88</span></button>
+<button type="button" style="text-align: left; padding: 12px 14px; border: 0; background: #FFFFFF; font: inherit"><strong>Samuel Okafor</strong><br><span style="color: #555">Case 1056 · Houston, TX · top score 0.88</span></button>
+</div>
+<span style="color: #5F5F5F">Showing 5 of 7</span>
+</nav>
+
+<main style="flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column; gap: 16px; background: #FFFFFF; border: 1px solid #E3E3E3; border-radius: 8px; padding: 20px">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h2 style="margin: 0; font-size: 18px">Case 1042: Jordan Rivera</h2>
+<span style="color: #555">Why it is here: the top two candidates score almost the same (0.91 and 0.90).</span>
+</div>
+<div style="overflow-x: auto">
+<table class="cmp" style="min-width: 640px">
+<thead>
+<tr>
+<th scope="col" style="width: 13%"><br></th>
+<th scope="col" style="width: 24%; background: #F1F1F1">Source record</th>
+<th scope="col" style="width: 21%">Candidate 1 · 0.91</th>
+<th scope="col" style="width: 21%">Candidate 2 · 0.90</th>
+<th scope="col" style="width: 21%">Candidate 3 · 0.62</th>
+</tr>
+</thead>
+<tbody>
+<tr><th scope="row">Name</th><td style="background: #F1F1F1">Jordan Rivera, MD</td><td>Jordan A. Rivera, MD</td><td>Jordan M. Rivera, MD</td><td>Jordana Rivera, NP</td></tr>
+<tr><th scope="row">Address</th><td style="background: #F1F1F1">100 Sample Ave, Austin, TX 78701</td><td>100 Sample Ave, Austin, TX 78701</td><td>250 Example Rd, Austin, TX 78704</td><td>9 Demo St, Waco, TX 76701</td></tr>
+<tr><th scope="row">Suite</th><td style="background: #F1F1F1">200</td><td>210</td><td>200</td><td>None</td></tr>
+<tr><th scope="row">Specialty</th><td style="background: #F1F1F1">Internal Med.</td><td>Internal Medicine</td><td>Internal Medicine</td><td>Family Nurse Practitioner</td></tr>
+<tr><th scope="row">Phone</th><td style="background: #F1F1F1">512-555-0142</td><td>512-555-0142</td><td>512-555-0188</td><td>254-555-0110</td></tr>
+<tr><th scope="row">NPI</th><td style="background: #F1F1F1">Missing</td><td>Sample-0001</td><td>Sample-0002</td><td>Sample-0003</td></tr>
+</tbody>
+</table>
+</div>
+<fieldset style="margin: 0; padding: 0; border: 0; display: flex; flex-wrap: wrap; gap: 8px 20px">
+<legend style="font-weight: 700; margin-bottom: 4px">Decision</legend>
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px"><input type="radio" name="d" checked>Candidate 1</label>
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px"><input type="radio" name="d">Candidate 2</label>
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px"><input type="radio" name="d">Candidate 3</label>
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px"><input type="radio" name="d">Not in NPPES</label>
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px"><input type="radio" name="d">Leave pending</label>
+</fieldset>
+<label style="display: flex; flex-direction: column; gap: 6px; font-weight: 700">Note
+<textarea rows="2" style="font: inherit; font-weight: 400; padding: 10px; border: 1px solid #BDBDBD; border-radius: 6px">Same street address and phone as candidate 1; suite differs.</textarea>
+</label>
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px">
+<span style="color: #5F5F5F">Your name and note are saved with the decision.</span>
+<button type="button" style="min-height: 44px; padding: 0 24px; background: #B3261E; color: #FFFFFF; border: 0; border-radius: 6px; font: inherit; font-weight: 600">Save and open next</button>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>
