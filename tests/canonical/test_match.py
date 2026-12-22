@@ -1,0 +1,191 @@
+"""Each record gets one outcome, and doubtful ones are never merged silently."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+import pandas as pd
+import pytest
+from factories import JR_NPI, LOPEZ_NPI, VALID_NPI, registry
+
+from npifinder.canonical.ids import provider_id
+from npifinder.canonical.match import MATCH_COLUMNS, match_records
+from npifinder.llm import BudgetedClient, LLMError
+from npifinder.stress import as_dicts
+
+
+class Fake:
+    """A model that always gives one answer, or always fails."""
+
+    def __init__(self, choice: str = "1", confidence: str = "high") -> None:
+        self.answer = {"choice": choice, "confidence": confidence, "reason": "r"}
+        self.calls = 0
+
+    def choose(self, system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
+        self.calls += 1
+        if self.answer["choice"] == "boom":
+            raise LLMError("service unavailable")
+        return dict(self.answer)
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        return [[0.0] for _ in texts]
+
+
+def record(record_id: str, **fields: str) -> dict[str, str]:
+    row = {
+        "record_id": record_id,
+        "source_system": "A",
+        "npi": "",
+        "first_name": "Maria",
+        "middle_name": "",
+        "last_name": "Lopez",
+        "suffix": "",
+        "credential": "",
+        "specialty": "Pediatrics",
+        "address": "9 Elm Avenue",
+        "suite": "",
+        "city": "Austin",
+        "state": "TX",
+        "zip": "78701",
+        "phone": "512-555-0102",
+        "source_date": "2026-11-01",
+    }
+    row.update(fields)
+    return row
+
+
+# Robert Patel with no suffix fits both the father and the son.
+def borderline(record_id: str = "B1") -> dict[str, str]:
+    return record(
+        record_id,
+        first_name="Robert",
+        last_name="Patel",
+        specialty="Cardiology",
+        address="12 Oak Street",
+        city="Dallas",
+        zip="75001",
+        phone="214-555-0101",
+    )
+
+
+def stranger(record_id: str = "S1", **fields: str) -> dict[str, str]:
+    values = {
+        "first_name": "Zebulon",
+        "last_name": "Quist",
+        "address": "77 Far Road",
+        "phone": "512-555-7777",
+        "zip": "78799",
+    }
+    return record(record_id, **(values | fields))
+
+
+def run(
+    records: list[dict[str, str]], client: Any = None, **options: Any
+) -> dict[str, dict[str, str]]:
+    matches, _ = match_records(
+        pd.DataFrame(records), registry(), client=client, **options
+    )
+    assert list(matches.columns) == list(MATCH_COLUMNS)
+    return {r["record_id"]: r for r in as_dicts(matches)[1]}
+
+
+def test_a_valid_npi_is_taken_as_it_is() -> None:
+    row = run([record("R1", npi=LOPEZ_NPI)])["R1"]
+
+    assert row["outcome"] == "valid_npi"
+    assert row["provider_id"] == provider_id(LOPEZ_NPI)
+
+
+def test_a_clear_match_needs_no_model() -> None:
+    client = Fake()
+
+    row = run([record("R1")], client)["R1"]
+
+    assert (row["outcome"], row["npi"], client.calls) == ("match", LOPEZ_NPI, 0)
+
+
+def test_a_confident_model_pick_is_a_match() -> None:
+    row = run([borderline()], Fake("1"))["B1"]
+
+    assert row["outcome"] == "match"
+    assert row["npi"] in {VALID_NPI, JR_NPI}
+    assert row["method"] == "adjudicator"
+
+
+def test_a_confident_none_becomes_a_new_provider() -> None:
+    row = run([borderline()], Fake("none"))["B1"]
+
+    assert (row["outcome"], row["npi"]) == ("no_match", "")
+    assert row["provider_id"]
+
+
+@pytest.mark.parametrize(
+    "client",
+    [None, Fake("1", "medium"), Fake("none", "low"), Fake("boom")],
+    ids=["no client", "medium pick", "doubtful none", "error"],
+)
+def test_anything_doubtful_goes_to_review(client: Fake | None) -> None:
+    row = run([borderline()], client)["B1"]
+
+    assert (row["outcome"], row["provider_id"]) == ("needs_review", "")
+    assert row["reason"]
+    assert set(row["candidates"].split(";")) >= {VALID_NPI, JR_NPI}
+
+
+def test_a_spent_budget_sends_the_rest_to_review_and_finishes() -> None:
+    client = BudgetedClient(Fake("1"), 1)
+
+    rows = run([borderline("B1"), borderline("B2")], client)
+
+    assert [rows[i]["outcome"] for i in ("B1", "B2")] == ["match", "needs_review"]
+
+
+def test_records_with_no_candidate_are_clustered() -> None:
+    rows = run([stranger("S1"), stranger("S2")])
+
+    assert rows["S1"]["outcome"] == rows["S2"]["outcome"] == "clustered"
+    assert rows["S1"]["provider_id"] == rows["S2"]["provider_id"]
+
+
+def test_cross_state_same_name_and_phone_goes_to_review() -> None:
+    moved = record("R1", state="LA", city="Shreveport", zip="71101")
+
+    row = run([moved])["R1"]
+
+    assert row["outcome"] == "needs_review"
+    assert row["candidates"] == LOPEZ_NPI
+    assert "another state" in row["reason"]
+
+
+def test_every_record_has_exactly_one_row() -> None:
+    records = [record("R1", npi=LOPEZ_NPI), borderline(), stranger()]
+
+    assert sorted(run(records)) == ["B1", "R1", "S1"]
+
+
+def test_a_partitioned_run_gives_the_same_matches_and_ids() -> None:
+    records = pd.DataFrame(
+        [
+            record("R1", npi=LOPEZ_NPI),
+            record("R2"),
+            borderline(),
+            stranger(),
+            stranger("S2", state="OK", city="Tulsa"),
+        ]
+    )
+
+    whole = match_records(records, registry())[0]
+    split = match_records(records, registry(), partition_by_state=True)[0]
+
+    assert as_dicts(split) == as_dicts(whole)
+
+
+def test_previous_ids_are_kept() -> None:
+    previous = pd.DataFrame(
+        [{"record_id": "R1", "provider_id": "Pold", "first_seen": "2026-01-01"}]
+    )
+
+    row = run([record("R1", npi=LOPEZ_NPI)], previous=previous)["R1"]
+
+    assert row["provider_id"] == "Pold"

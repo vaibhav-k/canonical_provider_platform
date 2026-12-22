@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "npi-finder"
-version = "0.5.8"
+version = "0.6.0"
 description = "Compare approaches for recovering missing or invalid NPIs on provider records"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -57,6 +57,7 @@ npifinder = "npifinder.cli:main"
 npifinder-demo = "npifinder.demo:main"
 npifinder-data = "npifinder.datacli:main"
 npifinder-review = "npifinder.reviewcli:main"
+npifinder-canonical = "npifinder.canonical.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
