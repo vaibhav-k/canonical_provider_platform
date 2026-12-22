@@ -25,6 +25,9 @@ PROVIDER_FIELDS = ("first_name", "middle_name", "last_name", "suffix", "credenti
 _PLACE_FIELDS = ("address", "city", "state", "zip")
 _SITE_FIELDS = ("suite", "phone", "hours", "accepting_new_patients")
 _HISTORICAL = "historical"
+# Independent feed groups after which a practice location counts as fully reported.
+# Not a share of all groups: that would retire every second site.
+_CORROBORATING_GROUPS = 3
 
 COLUMNS: dict[str, list[str]] = {
     "provider": ["provider_id", "npi", *PROVIDER_FIELDS, "first_seen"],
@@ -307,7 +310,8 @@ def _site_confidence(
     )
     support = len(listing) / (len(listing) + absent)
     reporting = len(listing | set(gathered.latest[provider]))
-    return _score(best, len(listing) / reporting, support, as_of)
+    corroboration = min(1.0, len(listing) / min(_CORROBORATING_GROUPS, reporting))
+    return _score(best, corroboration, support, as_of)
 
 
 def _field_rows(
