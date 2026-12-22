@@ -7,6 +7,7 @@ Make the demo data and build the canonical provider tables from it.
     npifinder-canonical run --data data/ --out run1/
     npifinder-canonical run --data data/ --out run2/ --previous run1/ \
         --delta data/delta.csv --decisions decisions.csv
+    npifinder-canonical report --run run1/ --data data/
 
 ``--registry`` is the CSV that ``npifinder-data nppes`` writes. ``--llm`` asks the Azure
 OpenAI chat deployment named in ``.env`` about doubtful records.
@@ -15,6 +16,7 @@ OpenAI chat deployment named in ``.env`` about doubtful records.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Callable
 from datetime import date
@@ -25,12 +27,14 @@ from ..pipeline import read_csv
 from ..settings import AdjudicatorSettings, SettingsError, load_settings
 from ..stress import as_dicts, rows_to_frame
 from ..synth import DEFAULT_AS_OF
+from .evaluate import compare_approaches, report
 from .incremental import run_incremental
 from .pipeline import Run, run_full
 from .slice import build_slice, refresh, write_slice
 from .store import load_run, read_slice, save_run
 
 _STATES = ("TX", "OK", "AR")
+_REGISTRY = "registry.csv"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -59,6 +63,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--decisions", type=Path, help="every reviewer decision so far")
     run.add_argument("--llm", action="store_true", help="ask Azure OpenAI")
     run.add_argument("--as-of", type=date.fromisoformat, help="YYYY-MM-DD")
+
+    check = commands.add_parser("report", help="measure a run")
+    check.add_argument("--run", type=Path, required=True, help="run folder")
+    check.add_argument("--data", type=Path, help="also compare matching approaches")
     return parser
 
 
@@ -80,14 +88,14 @@ def _slice(args: argparse.Namespace) -> None:
         seed=args.seed,
     )
     write_slice(data, args.out)
-    registry.to_csv(args.out / "registry.csv", index=False)
+    registry.to_csv(args.out / _REGISTRY, index=False)
     refresh(data).to_csv(args.out / "delta.csv", index=False)
     print(f"{len(data.records)} records written to {args.out}")
 
 
 def _build(args: argparse.Namespace) -> Run:
     data = read_slice(args.data)
-    registry = read_csv(args.data / "registry.csv")
+    registry = read_csv(args.data / _REGISTRY)
     client, settings = _model() if args.llm else (None, None)
     previous = None if args.previous is None else load_run(args.previous)
     decisions = None if args.decisions is None else read_csv(args.decisions)
@@ -127,9 +135,24 @@ def _run(args: argparse.Namespace) -> None:
     print(f"{len(run.canonical.provider)} providers written to {args.out}")
 
 
+def _report(args: argparse.Namespace) -> None:
+    run = load_run(args.run)
+    figures = report(run, run.inputs)
+    if args.data is not None:
+        figures["comparison"] = compare_approaches(
+            run.inputs.records,
+            read_csv(args.data / _REGISTRY),
+            run.inputs.answer_key,
+        )
+    text = json.dumps(figures, indent=2)
+    (args.run / "evaluation.json").write_text(text, encoding="utf-8")
+    print(text)
+
+
 _COMMANDS: dict[str, Callable[[argparse.Namespace], None]] = {
     "slice": _slice,
     "run": _run,
+    "report": _report,
 }
 
 

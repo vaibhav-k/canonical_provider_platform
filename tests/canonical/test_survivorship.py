@@ -200,6 +200,25 @@ def test_one_stray_record_does_not_make_its_address_active() -> None:
     assert band != "active"
 
 
+def test_a_second_site_many_sources_report_is_not_historical() -> None:
+    main = [_record(f"R{i}", s) for i, s in enumerate("ABCDEFG")]
+    second = [
+        _record(f"S{i}", s, address="4 Oak Street", city="Dallas", zip="75001")
+        for i, s in enumerate("XYZ")
+    ]
+
+    result = _run([*main, *second])
+
+    bands = {r["value"]: r["band"] for r in _lineage(result, "address")}
+    assert bands["4 Oak Street"] == "active"
+
+
+def test_a_provider_known_from_one_source_keeps_its_address_active() -> None:
+    result = _run([_record("R1", "A")])
+
+    assert _lineage(result, "address")[0]["band"] == "active"
+
+
 def test_a_value_no_longer_sent_is_kept_as_historical() -> None:
     before = _run([_record("R1", "A", address="1 Old Road", phone="512-555-1111")])
 
