@@ -114,17 +114,10 @@ def test_a_confident_model_pick_is_a_match() -> None:
     assert row["method"] == "adjudicator"
 
 
-def test_a_confident_none_becomes_a_new_provider() -> None:
-    row = run([borderline()], Fake("none"))["B1"]
-
-    assert (row["outcome"], row["npi"]) == ("no_match", "")
-    assert row["provider_id"]
-
-
 @pytest.mark.parametrize(
     "client",
-    [None, Fake("1", "medium"), Fake("none", "low"), Fake("boom")],
-    ids=["no client", "medium pick", "doubtful none", "error"],
+    [None, Fake("1", "medium"), Fake("none"), Fake("none", "low"), Fake("boom")],
+    ids=["no client", "medium pick", "confident none", "doubtful none", "error"],
 )
 def test_anything_doubtful_goes_to_review(client: Fake | None) -> None:
     row = run([borderline()], client)["B1"]

@@ -167,13 +167,6 @@ class _Matcher:
                 reason=verdict.reason,
                 method="adjudicator",
             )
-        if verdict.choice == "none" and verdict.confidence == "high":
-            return _row(
-                "no_match",
-                confidence=verdict.confidence,
-                reason=verdict.reason,
-                method="adjudicator",
-            )
         return _row(
             "needs_review",
             confidence=verdict.confidence,
@@ -251,7 +244,7 @@ def match_records(
         )
         for record in sorted(prepare(rest), key=lambda r: r["record_id"]):
             rows[record["record_id"]] = matcher.outcome(record, scored)
-    loose = {i for i, r in rows.items() if r["outcome"] in {"clustered", "no_match"}}
+    loose = {i for i, r in rows.items() if r["outcome"] == "clustered"}
     groups = {i: r["npi"] for i, r in rows.items() if r["npi"]}
     if loose:
         unplaced = rows_to_frame(columns, [r for r in raw if r["record_id"] in loose])

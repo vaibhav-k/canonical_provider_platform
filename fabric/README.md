@@ -17,7 +17,7 @@ web app has not been deployed yet.
 ## Set up the data side
 
 1. Build the wheel (`python -m pip install build`, then `python -m build --wheel`), add
-   `npi_finder-0.7.1` to the environment `npifinder-env` in place of the older wheel,
+   `npi_finder-0.7.2` to the environment `npifinder-env` in place of the older wheel,
    then **Save** and **Publish** > **Publish all**.
 2. Make the app's data on the laptop, then upload the folder to
    `Files/app/data` in lakehouse `demo`:
