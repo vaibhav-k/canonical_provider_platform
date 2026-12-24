@@ -12,6 +12,7 @@ from factories import JR_NPI, LOPEZ_NPI, VALID_NPI, registry
 from npifinder.canonical.ids import provider_id
 from npifinder.canonical.match import MATCH_COLUMNS, match_records
 from npifinder.llm import BudgetedClient, LLMError
+from npifinder.matchers import ReferenceMatcher
 from npifinder.stress import as_dicts
 
 
@@ -189,3 +190,69 @@ def test_previous_ids_are_kept() -> None:
     row = run([record("R1", npi=LOPEZ_NPI)], previous=previous)["R1"]
 
     assert row["provider_id"] == "Pold"
+
+
+def _without(*numbers: str) -> pd.DataFrame:
+    """The registry with these NPIs deactivated."""
+    held = registry()
+    held["status"] = ["deactivated" if n in numbers else "active" for n in held["npi"]]
+    return held
+
+
+def test_a_rule_match_to_a_deactivated_npi_goes_to_review() -> None:
+    matches, _ = match_records(pd.DataFrame([record("R1")]), _without(LOPEZ_NPI))
+
+    row = as_dicts(matches)[1][0]
+    assert (row["outcome"], row["npi"], row["provider_id"]) == ("needs_review", "", "")
+    assert row["reason"] == "the matched NPI is deactivated"
+    assert LOPEZ_NPI in row["candidates"].split(";")
+
+
+def test_a_model_match_to_a_deactivated_npi_goes_to_review() -> None:
+    held = _without(VALID_NPI, JR_NPI)
+
+    matches, _ = match_records(pd.DataFrame([borderline()]), held, client=Fake("1"))
+
+    row = as_dicts(matches)[1][0]
+    assert (row["outcome"], row["npi"]) == ("needs_review", "")
+    assert row["reason"] == "the matched NPI is deactivated"
+
+
+def test_each_record_is_scored_once_per_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scored: list[str] = []
+    original = ReferenceMatcher._ranked  # pyright: ignore[reportPrivateUsage]
+
+    def counting(
+        self: ReferenceMatcher, row: dict[str, str]
+    ) -> list[tuple[str, float, dict[str, str]]]:
+        scored.append(row["record_id"])
+        return original(self, row)
+
+    monkeypatch.setattr(ReferenceMatcher, "_ranked", counting)
+
+    run([record("R1", npi=LOPEZ_NPI), borderline()])
+
+    # Once against the registry and once against the records with an NPI.
+    assert scored == ["B1", "B1"]
+
+
+def test_the_registry_is_not_searched_on_initials_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    compared: dict[str, int] = {}
+    original = ReferenceMatcher._ranked  # pyright: ignore[reportPrivateUsage]
+
+    def counting(
+        self: ReferenceMatcher, row: dict[str, str]
+    ) -> list[tuple[str, float, dict[str, str]]]:
+        compared[self.name] = len(self.clue_rows(row))
+        return original(self, row)
+
+    monkeypatch.setattr(ReferenceMatcher, "_ranked", counting)
+
+    # Ramona Price shares only state and initials with Robert Patel.
+    run([stranger(first_name="Ramona", last_name="Price")])
+
+    assert compared["registry"] == 0

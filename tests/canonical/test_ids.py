@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 from factories import VALID_NPI
 
 from npifinder.canonical.ids import (
@@ -10,7 +11,9 @@ from npifinder.canonical.ids import (
     cluster_unmatched,
     location_id,
     provider_id,
+    street_without_unit,
 )
+from npifinder.normalize import norm_street
 
 
 def _record(record_id: str, **fields: str) -> dict[str, str]:
@@ -120,3 +123,25 @@ def test_location_id_ignores_case_and_street_spelling() -> None:
 
     assert location_id("12 OAK ST.", "DALLAS", "tx", "75001-1234") == first
     assert location_id("14 Oak Street", "Dallas", "TX", "75001") != first
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "12 Oak St Ste 200",
+        "12 Oak Street, Suite 200",
+        "12 Oak St #200",
+        "12 Oak St Unit B",
+        "12 Oak St Apt. 4C",
+    ],
+)
+def test_a_unit_typed_into_the_street_is_not_part_of_the_location(written: str) -> None:
+    assert street_without_unit(written) == "12 oak st"
+    assert location_id(written, "Dallas", "TX", "75001") == location_id(
+        "12 Oak St", "Dallas", "TX", "75001"
+    )
+
+
+@pytest.mark.parametrize("street", ["100 Suite Dr", "12 Unit Road", "Ste 200"])
+def test_a_street_that_only_looks_like_a_unit_is_kept(street: str) -> None:
+    assert street_without_unit(street) == norm_street(street)

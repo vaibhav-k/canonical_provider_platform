@@ -155,6 +155,7 @@ def build(
     as_of: date,
     bands: Bands,
     decided: list[Row],
+    registry: pd.DataFrame,
 ) -> Canonical:
     """``survive`` with the inputs of a run."""
     return survive(
@@ -167,6 +168,7 @@ def build(
         bands,
         taxonomy=inputs.taxonomy,
         decisions=facts(decided),
+        registry_names={r["npi"]: r for r in as_dicts(registry)[1]},
     )
 
 
@@ -283,6 +285,7 @@ def run_full(
         as_of,
         bands,
         matched.decisions,
+        registry,
     )
     return finish(
         inputs,

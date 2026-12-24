@@ -40,9 +40,11 @@ def _run() -> Run:
 class Writer:
     """Stands in for ``DataFrame.write`` and notes what was saved."""
 
-    def __init__(self, saved: dict[str, tuple[str, int, str]], schema: str, rows: int):
-        self._saved, self._schema, self._rows = saved, schema, rows
+    def __init__(self, spark: Spark, schema: str, rows: int):
+        self._saved, self._options_of = spark.saved, spark.options
+        self._schema, self._rows = schema, rows
         self._mode = ""
+        self._options: dict[str, str] = {}
 
     def format(self, name: str) -> Writer:
         assert name == "delta"
@@ -53,10 +55,12 @@ class Writer:
         return self
 
     def option(self, key: str, value: str) -> Writer:
+        self._options[key] = value
         return self
 
     def saveAsTable(self, name: str) -> None:  # noqa: N802 (Spark's name)
         self._saved[name] = (self._schema, self._rows, self._mode)
+        self._options_of[name] = self._options
 
 
 class Frame:
@@ -67,6 +71,7 @@ class Frame:
 class Spark:
     def __init__(self) -> None:
         self.saved: dict[str, tuple[str, int, str]] = {}
+        self.options: dict[str, dict[str, str]] = {}
         self.statements: list[str] = []
 
     def sql(self, statement: str) -> None:
@@ -75,7 +80,7 @@ class Spark:
     def createDataFrame(  # noqa: N802 (Spark's name)
         self, data: list[tuple[str, ...]], schema: str
     ) -> Frame:
-        return Frame(Writer(self.saved, schema, len(data)))
+        return Frame(Writer(self, schema, len(data)))
 
 
 def test_silver_tables_hold_the_canonical_tables_and_the_run_log() -> None:
@@ -105,6 +110,20 @@ def test_tables_are_saved_as_delta_with_text_columns() -> None:
     assert spark.statements == ["CREATE SCHEMA IF NOT EXISTS silver"]
     assert spark.saved["silver.history"] == ("`a` STRING, `b` STRING", 1, "append")
     assert spark.saved["silver.exceptions"] == ("`record_id` STRING", 0, "overwrite")
+
+
+def test_a_table_that_grows_accepts_new_columns() -> None:
+    spark = Spark()
+    tables = {
+        "run_log": rows_to_frame(["a"], [{"a": "1"}]),
+        "provider": rows_to_frame(["a"], [{"a": "1"}]),
+    }
+
+    lake.save_tables(spark, tables, "silver", append={"run_log"})
+
+    # Without this Delta refuses the append: DELTA_METADATA_MISMATCH.
+    assert spark.options["silver.run_log"] == {"mergeSchema": "true"}
+    assert spark.options["silver.provider"] == {"overwriteSchema": "true"}
 
 
 def test_a_schema_name_that_is_not_a_plain_word_is_refused() -> None:

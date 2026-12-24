@@ -1,0 +1,79 @@
+# The Fabric app: what is built and what you set up
+
+Synthetic records and public NPPES only. Plan:
+`docs/superpowers/plans/2026-12-23-fabric-web-app.md`.
+
+The notebooks, `sql/serving.sql`, the upload and decision checks, the job runner and
+the web app in `fabric/app` are built. Notebooks `01` to `05` have run in Fabric,
+including the app's first job: 9,929 records in 98 seconds with 51 model calls. The
+web app has not been deployed yet.
+
+## Checked (23 December 2026)
+
+- The trial had 57 days left, so it ends about 18 February 2027.
+- An **App** item can be created in workspace `perspecta-demo-dev`.
+- `node --version` on the laptop was v24.19.0 (20 or later is needed).
+
+## Set up the data side
+
+1. Build the wheel (`python -m pip install build`, then `python -m build --wheel`), add
+   `npi_finder-0.7.1` to the environment `npifinder-env` in place of the older wheel,
+   then **Save** and **Publish** > **Publish all**.
+2. Make the app's data on the laptop, then upload the folder to
+   `Files/app/data` in lakehouse `demo`:
+
+   ```powershell
+   npifinder-canonical slice --registry data\nppes.csv --out data_app --providers 1000 --records 10
+   ```
+
+3. Create a SQL database named `appserving`. Open the **SQL database** item (not its
+   SQL analytics endpoint, which is read-only) and run `fabric/sql/serving.sql` in a
+   new query. Seven tables should appear.
+4. Import `fabric/notebooks/05_app_job.ipynb`, attach lakehouse `demo` as its default
+   and environment `npifinder-env`, and fill in `SERVER` and `DATABASE`.
+5. In a query on the same SQL database, queue the first run:
+
+   ```sql
+   INSERT INTO app.job (job_id, kind) VALUES (NEWID(), 'seed');
+   ```
+
+6. Run the notebook. Then `SELECT status, message FROM app.job;` should show `done`.
+
+## Deploy the web app
+
+Do this after the first run shows `done`.
+
+1. In `fabric/app/rayfin/rayfin.yml`, under `connectors`, set `workspaceId` and `itemId`
+   to the IDs in the address of the `appserving` database.
+2. In `fabric/app/rayfin/functions/src/function_app.ts`, set `WORKSPACE_ID` and
+   `NOTEBOOK_ID` to the IDs in the address of notebook `05_app_job`.
+3. Deploy:
+
+   ```powershell
+   cd fabric\app
+   npm install
+   npm install --prefix rayfin\functions
+   npx rayfin login
+   npx rayfin up --workspace-id <workspaceId>
+   ```
+
+4. Open the app from the workspace. Search, open one provider, decide one review item
+   and upload the template file.
+5. Another user also needs access to the app and the database, and the role:
+   `ALTER ROLE app_user ADD MEMBER [someone@your.tenant];`
+
+To test the app's logic without Fabric: `npm test` in `fabric/app`.
+
+## When a job fails
+
+- Its row in `app.job` holds the message. The app keeps showing the last good results.
+- `Msg 46519 ... DML Operations are not supported`: the query ran on the SQL analytics
+  endpoint. Run it on the SQL database item.
+- `No job was waiting`: queue a job first (step 5 above, with `'refresh'` after the
+  first run).
+- A job stuck in `queued` or `running`:
+  `UPDATE app.job SET status = 'failed' WHERE status IN ('queued', 'running');`
+- A review item marked as refused cannot be decided again from the app:
+  `DELETE FROM app.decision WHERE item_id = '<id>';`
+- An upload that makes every job fail:
+  `UPDATE app.upload SET job_id = 'skipped' WHERE upload_id = '<id>';`

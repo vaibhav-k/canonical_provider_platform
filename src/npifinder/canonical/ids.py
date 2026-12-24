@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import Counter, defaultdict
 
 import pandas as pd
@@ -13,6 +14,13 @@ from ..normalize import norm_name, norm_street, norm_zip, prepare
 from ..scoring import pair_score_plus
 
 Row = dict[str, str]
+
+# A unit at the end of a street line. Its number has a digit or is one letter, so that
+# a street named "Suite Dr" or "Unit Road" keeps its name.
+_UNIT = re.compile(
+    r"(?:\b(?:ste|suite|unit|apt)\b\.?|#)\s*#?\s*(?:[a-z0-9-]*\d[a-z0-9-]*|[a-z])\s*$",
+    re.IGNORECASE,
+)
 
 
 class _Groups:
@@ -76,10 +84,16 @@ def provider_id(npi: str) -> str:
     return _hashed("P", npi)
 
 
+def street_without_unit(address: str) -> str:
+    """The normalised street line, less a suite or unit typed at its end."""
+    before = _UNIT.sub("", address)
+    return norm_street(before) or norm_street(address)
+
+
 def location_id(address: str, city: str, state: str, zip_code: str) -> str:
     """The ID of a practice address. The suite is not part of it."""
     parts = (
-        norm_street(address),
+        street_without_unit(address),
         norm_name(city),
         norm_name(state),
         norm_zip(zip_code),

@@ -14,7 +14,14 @@ import pandas as pd
 from ..adjudicate import judge
 from ..defaults import CANDIDATES, MIN_MARGIN, THRESHOLD
 from ..llm import BudgetExceededError, LLMClient
-from ..matchers import Candidates, ensemble_plus, registry_reference, top_across
+from ..matchers import (
+    Candidates,
+    best_of,
+    ensemble_plus,
+    narrow_blocking_keys,
+    prediction_lookup,
+    registry_reference,
+)
 from ..normalize import prepare
 from ..settings import AdjudicatorSettings
 from ..stress import as_dicts, rows_to_frame
@@ -52,7 +59,9 @@ def _score(
     *,
     partition_by_state: bool,
 ) -> _Scored:
-    matcher = ensemble_plus(registry, pool, votes=True)
+    matcher = ensemble_plus(
+        registry, pool, votes=True, registry_keys=narrow_blocking_keys
+    )
     parts = [rest]
     if partition_by_state:
         columns, rows = as_dicts(rest)
@@ -62,13 +71,11 @@ def _score(
         ]
     scored = _Scored({}, {})
     for part in parts:
-        for row in as_dicts(matcher.ensemble.predict(part))[1]:
-            scored.predictions[row["record_id"]] = (
-                row["predicted_npi"],
-                float(row["score"]),
-                float(row["margin"]),
-            )
-        scored.candidates.update(top_across(matcher.sources, part, CANDIDATES))
+        rows_of_part = prepare(part)
+        found = [s.score_rows(rows_of_part, CANDIDATES) for s in matcher.sources]
+        combined = matcher.ensemble.combine([predictions for predictions, _ in found])
+        scored.predictions.update(prediction_lookup(combined))
+        scored.candidates.update(best_of([c for _, c in found], CANDIDATES))
     return scored
 
 
@@ -87,6 +94,11 @@ class _Matcher:
         self.settings = settings
         self.threshold = threshold
         self.min_margin = min_margin
+        self.deactivated = {
+            row["npi"]
+            for row in as_dicts(registry)[1]
+            if row.get("status") == "deactivated"
+        }
         self.elsewhere: dict[tuple[str, str, str], list[Row]] = {}
         for row in prepare(registry_reference(registry)):
             key = (row["first"], row["last"], row["phone"])
@@ -104,6 +116,20 @@ class _Matcher:
         )
 
     def outcome(self, record: Row, scored: _Scored) -> Row:
+        """The row of one record; a deactivated NPI is never given out."""
+        row = self._placed(record, scored)
+        if row["npi"] not in self.deactivated:
+            return row
+        options = row["candidates"].split(";") if row["candidates"] else []
+        return _row(
+            "needs_review",
+            confidence=row["confidence"],
+            reason="the matched NPI is deactivated",
+            method=row["method"],
+            candidates=";".join(dict.fromkeys([row["npi"], *options])),
+        )
+
+    def _placed(self, record: Row, scored: _Scored) -> Row:
         record_id = record["record_id"]
         npi, score, margin = scored.predictions[record_id]
         options = [

@@ -26,4 +26,4 @@ How the modules fit together, from the data to the result:
   approaches on the sample data.
 """
 
-__version__ = "0.6.0"
+__version__ = "0.7.1"

@@ -1,0 +1,168 @@
+"""
+The tables the app reads, made from a run, and how they are written to its database.
+
+``fabric/sql/serving.sql`` holds the same tables and columns. The database is reached
+through any DB-API cursor that takes ``?`` parameters, so no driver is needed here.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from typing import Any, Protocol
+
+import pandas as pd
+
+from ..stress import as_dicts, rows_to_frame
+from .lake import DETAIL_COLUMNS, SEARCH_COLUMNS, active_sites
+from .pipeline import Run
+
+Row = dict[str, str]
+
+_TABLES: dict[str, list[str]] = {
+    "provider_site": [*SEARCH_COLUMNS, "location_id"],
+    "fact": ["provider_id", "fact_no", "site", *DETAIL_COLUMNS],
+    "review_item": [
+        "item_id",
+        "name",
+        "address",
+        "city",
+        "state",
+        "phone",
+        "specialty",
+        "source_system",
+        "reason",
+        "candidates",
+    ],
+}
+
+
+class Cursor(Protocol):
+    """The calls of a DB-API cursor used to write and read the app database."""
+
+    @property
+    def rowcount(self) -> int:
+        """Rows the last statement changed."""
+        ...
+
+    def execute(self, sql: str, parameters: Sequence[Any] = (), /) -> object:
+        """Run one statement."""
+        ...
+
+    def executemany(self, sql: str, rows: Sequence[Sequence[Any]], /) -> object:
+        """Run one statement once for every row."""
+        ...
+
+    def fetchall(self) -> list[Any]:
+        """The rows the last statement found."""
+        ...
+
+
+def _facts(run: Run) -> list[Row]:
+    """Every value held, numbered within its provider."""
+    places = {
+        r["location_id"]: ", ".join(r[c] for c in ("address", "city", "state", "zip"))
+        for r in as_dicts(run.canonical.location)[1]
+    }
+    numbers: Counter[str] = Counter()
+    rows: list[Row] = []
+    for row in as_dicts(run.canonical.lineage)[1]:
+        provider, _, location = row["entity_id"].partition("|")
+        numbers[provider] += 1
+        if row["field"] == "location":
+            row["value"] = places.get(row["value"], row["value"])
+        rows.append(
+            {c: row[c] for c in DETAIL_COLUMNS}
+            | {
+                "provider_id": provider,
+                "fact_no": str(numbers[provider]),
+                "site": places.get(location, location),
+            }
+        )
+    return rows
+
+
+def _candidate(provider: Row) -> dict[str, object]:
+    return {
+        "npi": provider["npi"],
+        "name": f"{provider['first_name']} {provider['last_name']}".strip(),
+        "address": ", ".join(
+            provider.get(c, "")
+            for c in ("practice_address", "city", "state", "zip")
+            if provider.get(c, "")
+        ),
+        "deactivated": provider.get("status") == "deactivated",
+    }
+
+
+def _review_items(run: Run, registry: pd.DataFrame) -> list[Row]:
+    """The records in no provider yet, with the NPPES providers suggested for them."""
+    matches = {r["record_id"]: r for r in as_dicts(run.matches)[1]}
+    records = {r["record_id"]: r for r in as_dicts(run.inputs.records)[1]}
+    known = {r["npi"]: r for r in as_dicts(registry)[1]}
+    rows: list[Row] = []
+    for waiting in as_dicts(run.exceptions)[1]:
+        record = records[waiting["record_id"]]
+        numbers = matches[waiting["record_id"]]["candidates"].split(";")
+        rows.append(
+            {
+                c: record[c]
+                for c in (
+                    "address",
+                    "city",
+                    "state",
+                    "phone",
+                    "specialty",
+                    "source_system",
+                )
+            }
+            | {
+                "item_id": record["record_id"],
+                "name": " ".join(
+                    record[c]
+                    for c in ("first_name", "middle_name", "last_name", "suffix")
+                    if record[c]
+                ),
+                "reason": waiting["reason"],
+                "candidates": json.dumps(
+                    [_candidate(known[n]) for n in numbers if n in known]
+                ),
+            }
+        )
+    return rows
+
+
+def serving_tables(run: Run, registry: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """
+    The app's three tables.
+
+    Args:
+        run: The run to show.
+        registry: The NPPES rows the run matched against.
+    """
+    rows = {
+        "provider_site": active_sites(run),
+        "fact": _facts(run),
+        "review_item": _review_items(run, registry),
+    }
+    return {
+        name: rows_to_frame(columns, rows[name]) for name, columns in _TABLES.items()
+    }
+
+
+def publish(cursor: Cursor, tables: Mapping[str, pd.DataFrame]) -> None:
+    """
+    Replace the app's tables. The caller commits, or rolls back.
+
+    Table and column names come only from this module; values are always parameters.
+    """
+    for name, columns in _TABLES.items():
+        cursor.execute(f"DELETE FROM app.{name}")  # noqa: S608
+        rows = [tuple(row[c] for c in columns) for row in as_dicts(tables[name])[1]]
+        if rows:
+            marks = ", ".join("?" * len(columns))
+            cursor.executemany(
+                f"INSERT INTO app.{name} ({', '.join(columns)}) VALUES ({marks})",  # noqa: S608
+                rows,
+            )

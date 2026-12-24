@@ -1,0 +1,33 @@
+{
+  "name": "provider-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "prebuild": "rayfin env --framework vite",
+    "build": "tsc -b && vite build",
+    "build:fabric": "tsc -b && vite build",
+    "typecheck": "tsc -b",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@microsoft/rayfin-auth": "2.1.0",
+    "@microsoft/rayfin-auth-provider-fabric": "2.1.0",
+    "@microsoft/rayfin-client": "2.1.0",
+    "@microsoft/rayfin-connector-fabric-graphql": "2.1.0",
+    "@microsoft/rayfin-connectors": "2.1.0",
+    "@microsoft/rayfin-core": "2.1.0",
+    "@microsoft/rayfin-functions": "2.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@microsoft/rayfin-cli": "2.1.0",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react-swc": "^4.2.2",
+    "typescript": "^5.8.3",
+    "vite": "^7.3.2",
+    "vitest": "^3.2.4"
+  }
+}

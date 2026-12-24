@@ -22,7 +22,7 @@ Approaches here: ``registry_matcher`` (compare against a clean registry),
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -81,6 +81,36 @@ def _blocking_keys(row: Row) -> list[tuple[str, ...]]:
     return keys
 
 
+# Surname letters the narrow rules compare, so a typo after them is still found.
+SURNAME_PREFIX = 5
+
+
+def narrow_blocking_keys(row: Row) -> list[tuple[str, ...]]:
+    """
+    Fewer keys, for a reference too large to compare on initials.
+
+    Two rows are compared if they share the phone, or the ZIP and house number, or
+    are in one state with the same surname start and first initial, or have the same
+    two names in either order. Unlike ``_blocking_keys``, the same initials or the
+    same three letters of a surname are not enough on their own.
+
+    A row lacking a first or last name keeps every key of ``_blocking_keys``: with
+    fewer to compare, a rival would go unseen and the only one left look certain.
+    """
+    if not (row["first_raw"] and row["last"]):
+        return _blocking_keys(row)
+    keys = [k for k in _blocking_keys(row) if k[0] in ("phone", "address")]
+    state, first, last = row["state"], row["first_raw"], row["last"]
+    if state:
+        initials = {first[0], (row["first"] or first)[0]}
+        keys += [("name", state, last[:SURNAME_PREFIX], i) for i in sorted(initials)]
+        keys.append(("pair", state, *sorted((first, last))))
+    return keys
+
+
+BlockingKeys = Callable[[Row], list[tuple[str, ...]]]
+
+
 def same_state(a: Row, b: Row) -> bool:
     """False only when both records name a state and the states differ."""
     return not (a["state"] and b["state"] and a["state"] != b["state"])
@@ -89,16 +119,18 @@ def same_state(a: Row, b: Row) -> bool:
 class BlockIndex:
     """Index reference rows by blocking key, to find plausible candidates quickly."""
 
-    def __init__(self, rows: list[Row]) -> None:
-        """Index ``rows`` (normalised); positions refer to this list."""
+    def __init__(self, rows: list[Row], keys: BlockingKeys = _blocking_keys) -> None:
+        """Index ``rows`` (normalised) by ``keys``; positions refer to this list."""
+        self._keys = keys
         self._index: dict[tuple[str, ...], list[int]] = defaultdict(list)
         for i, row in enumerate(rows):
-            for key in _blocking_keys(row):
+            # The usual keys stay indexed for the rows that are looked up by them.
+            for key in dict.fromkeys([*_blocking_keys(row), *keys(row)]):
                 self._index[key].append(i)
 
     def candidates(self, record: Row) -> list[int]:
         """Positions of reference rows that share a blocking key with ``record``."""
-        found = {i for key in _blocking_keys(record) for i in self._index.get(key, ())}
+        found = {i for key in self._keys(record) for i in self._index.get(key, ())}
         return sorted(found)
 
 
@@ -139,6 +171,18 @@ def _rank_by_votes(
     return sorted(adjusted, key=lambda r: (-r[1], r[0]))
 
 
+# ``record_id`` to ``(npi, score, margin)``.
+Predictions = dict[str, tuple[str, float, float]]
+
+
+def _prediction(ranked: list[tuple[str, float, Row]]) -> tuple[str, float, float]:
+    """The best NPI, its score and its lead over any other NPI."""
+    if not ranked:
+        return "", 0.0, 0.0
+    runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
+    return ranked[0][0], ranked[0][1], ranked[0][1] - runner_up
+
+
 # What ``top_candidates`` returns: ``record_id`` to ``(npi, score, reference row)``.
 Candidates = dict[str, list[tuple[str, float, Row]]]
 
@@ -168,6 +212,7 @@ class ReferenceMatcher:
         weights: dict[str, float] | None = None,
         scorer: BatchScorer | None = None,
         vote_ratio: float = 0.0,
+        keys: BlockingKeys = _blocking_keys,
     ) -> None:
         """
         Prepare the reference rows and their blocking index.
@@ -185,6 +230,7 @@ class ReferenceMatcher:
                 is treated as a probable data error and ranked ``VOTE_DISCOUNT``
                 lower. This lets a provider with many records outrank one stray
                 record that carries someone else's NPI. Equal support stays a tie.
+            keys: The blocking keys that decide which rows are compared.
         """
         self.name = name
         self._vote_ratio = vote_ratio
@@ -192,7 +238,7 @@ class ReferenceMatcher:
         self._kept = [i for i, row in enumerate(prepared) if row["npi"]]
         self._rows = [prepared[i] for i in self._kept]
         self._source = reference
-        self._blocks = BlockIndex(self._rows)
+        self._blocks = BlockIndex(self._rows, keys)
         self._scorer = scorer or rule_scorer(weights)
 
     @property
@@ -237,13 +283,26 @@ class ReferenceMatcher:
             return _rank_by_votes(ranked, votes, self._vote_ratio)
         return sorted(ranked, key=lambda item: (-item[1], item[0]))
 
-    def _best_two(self, record: Row) -> tuple[tuple[str, float] | None, float]:
-        """Return the best ``(npi, score)`` and the best score of any other NPI."""
-        ranked = self._ranked(record)
-        if not ranked:
-            return None, 0.0
-        runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
-        return (ranked[0][0], ranked[0][1]), runner_up
+    def score_rows(self, rows: list[Row], k: int) -> tuple[Predictions, Candidates]:
+        """
+        Score each record once, for both its prediction and its ``k`` candidates.
+
+        ``predict`` followed by ``top_candidates`` scores every record twice.
+
+        Args:
+            rows: Normalised records with unique ``record_id`` values.
+            k: How many distinct NPIs to keep per record.
+
+        Returns:
+            As ``prediction_lookup`` of ``predict``, and as ``top_candidates``.
+        """
+        predictions: Predictions = {}
+        candidates: Candidates = {}
+        for record in rows:
+            ranked = self._ranked(record)
+            predictions[record["record_id"]] = _prediction(ranked)
+            candidates[record["record_id"]] = ranked[:k]
+        return predictions, candidates
 
     def top_candidates(self, records: pd.DataFrame, k: int = CANDIDATES) -> Candidates:
         """
@@ -292,19 +351,10 @@ class ReferenceMatcher:
         Returns:
             As ``predict``.
         """
-        out: list[tuple[str, str, float, float, str]] = []
-        for record in rows:
-            best, runner_up = self._best_two(record)
-            npi, score = best if best else ("", 0.0)
-            out.append(
-                (
-                    record["record_id"],
-                    npi,
-                    score,
-                    score - runner_up if best else 0.0,
-                    self.name,
-                )
-            )
+        out = [
+            (record["record_id"], *_prediction(self._ranked(record)), self.name)
+            for record in rows
+        ]
         return pd.DataFrame(out, columns=PREDICTION_COLUMNS)
 
 
@@ -327,9 +377,14 @@ def top_across(
     order. Scores must be comparable across sources, which holds for the rule-based
     registry and pool matchers but not for embedding similarities.
     """
+    return best_of([source.top_candidates(records, k) for source in sources], k)
+
+
+def best_of(found: Sequence[Candidates], k: int) -> Candidates:
+    """The ``k`` best distinct NPIs per record from each source's candidates."""
     merged: dict[str, dict[str, tuple[float, Row]]] = {}
-    for source in sources:
-        for record_id, ranked in source.top_candidates(records, k).items():
+    for candidates in found:
+        for record_id, ranked in candidates.items():
             best = merged.setdefault(record_id, {})
             for npi, score, row in ranked:
                 if score > best.get(npi, (-1.0, row))[0]:
@@ -362,7 +417,10 @@ def registry_reference(registry: pd.DataFrame) -> pd.DataFrame:
 
 
 def registry_matcher(
-    registry: pd.DataFrame, scorer: BatchScorer | None = None, name: str = "registry"
+    registry: pd.DataFrame,
+    scorer: BatchScorer | None = None,
+    name: str = "registry",
+    keys: BlockingKeys = _blocking_keys,
 ) -> ReferenceMatcher:
     """
     Match against a registry such as NPPES (one row per NPI).
@@ -375,8 +433,11 @@ def registry_matcher(
         registry: One row per NPI, with ``npi`` and the usual name and address columns.
         scorer: Optional replacement for the rule scorer (for example a learned one).
         name: Reported as ``method``.
+        keys: The blocking keys; ``narrow_blocking_keys`` for a very large registry.
     """
-    return ReferenceMatcher(name, registry_reference(registry), scorer=scorer)
+    return ReferenceMatcher(
+        name, registry_reference(registry), scorer=scorer, keys=keys
+    )
 
 
 def pool_matcher(
@@ -553,7 +614,10 @@ class EnsemblePlus:
 
 
 def ensemble_plus(
-    registry: pd.DataFrame, pool: pd.DataFrame, votes: bool = False
+    registry: pd.DataFrame,
+    pool: pd.DataFrame,
+    votes: bool = False,
+    registry_keys: BlockingKeys = _blocking_keys,
 ) -> EnsemblePlus:
     """
     Build the improved rule-based matcher: registry and pool with the plus scorer.
@@ -568,12 +632,13 @@ def ensemble_plus(
         pool: Source records; those with a valid NPI are used as a reference.
         votes: Count the evidence behind each NPI in the pool (see
             ``ReferenceMatcher``) and name the ensemble ``ensemble-vote``.
+        registry_keys: The blocking keys of the registry side.
 
     Returns:
         The two matchers and the ensemble named ``ensemble-plus``.
     """
     scorer = rule_scorer(plus=True)
-    registry_side = registry_matcher(registry, scorer)
+    registry_side = registry_matcher(registry, scorer, keys=registry_keys)
     pool_side = pool_matcher(pool, scorer, vote_ratio=VOTE_RATIO if votes else 0.0)
     return EnsemblePlus(
         registry=registry_side,

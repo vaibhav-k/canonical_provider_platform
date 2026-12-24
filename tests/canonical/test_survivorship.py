@@ -52,6 +52,8 @@ def _run(
     groups: dict[str, str] | None = None,
     previous: pd.DataFrame | None = None,
     bands: Bands | None = None,
+    registry_names: dict[str, dict[str, str]] | None = None,
+    decisions: Sequence[dict[str, str]] = (),
 ) -> Canonical:
     frame = pd.DataFrame(list(records))
     matches = pd.DataFrame(
@@ -77,6 +79,8 @@ def _run(
         AS_OF,
         bands or Bands(),
         taxonomy=TAXONOMY,
+        registry_names=registry_names,
+        decisions=decisions,
     )
 
 
@@ -186,6 +190,15 @@ def test_a_blank_city_or_zip_does_not_make_a_second_location() -> None:
 
     assert len(result.location) == 1
     assert _first(result.location)["city"] == "Austin"
+
+
+def test_a_suite_typed_into_the_street_does_not_make_a_second_location() -> None:
+    result = _run(
+        [_record("R1", "A"), _record("R2", "B", address="9 Elm Avenue Ste 200")]
+    )
+
+    assert len(result.location) == 1
+    assert len(result.provider_at_location) == 1
 
 
 def test_one_stray_record_does_not_make_its_address_active() -> None:
@@ -337,3 +350,67 @@ def test_bridges_and_networks_cover_each_placed_record() -> None:
     assert result.bridge_record_provider["record_id"].tolist() == ["R1", "R2"]
     assert result.bridge_record_location["record_id"].tolist() == ["R1", "R2"]
     assert result.network_link["network"].tolist() == ["A", "B"]
+
+
+NPPES = {"1000000012": {"first_name": "Maria", "last_name": "Lopez"}}
+
+
+def test_the_nppes_name_replaces_the_source_and_verified_spelling() -> None:
+    wrong = _record("R1", "A", last_name="Lopes")
+    verified = _record(
+        "V1", "V", npi="1000000012", last_name="Lopes", source_date="2026-12-01"
+    )
+
+    result = _run([wrong], verified=[verified], registry_names=NPPES)
+
+    assert _first(result.provider)["last_name"] == "Lopez"
+    [row] = [r for r in _lineage(result, "last_name") if r["band"] != "historical"]
+    assert (row["value"], row["source_system"], row["band"]) == (
+        "Lopez",
+        "nppes",
+        "active",
+    )
+    # Dated by the field's own claims, so a later run over the same data agrees.
+    assert row["source_date"] == "2026-12-01"
+
+
+def test_a_name_a_reviewer_verified_beats_nppes() -> None:
+    ruling = {
+        "entity_id": "P1",
+        "field": "last_name",
+        "value": "Lopes",
+        "decision": "verify",
+        "decided_at": "2026-12-20",
+    }
+
+    result = _run(
+        [_record("R1", "A", last_name="Lopes")],
+        registry_names=NPPES,
+        decisions=[ruling],
+    )
+
+    assert _first(result.provider)["last_name"] == "Lopes"
+
+
+def test_a_retired_nppes_name_is_not_used() -> None:
+    ruling = {
+        "entity_id": "P1",
+        "field": "last_name",
+        "value": "Lopez",
+        "decision": "retire",
+        "decided_at": "2026-12-20",
+    }
+
+    result = _run(
+        [_record("R1", "A", last_name="Lopes")],
+        registry_names=NPPES,
+        decisions=[ruling],
+    )
+
+    assert _first(result.provider)["last_name"] == "Lopes"
+
+
+def test_without_an_npi_name_the_source_spelling_stays() -> None:
+    result = _run([_record("R1", "A", last_name="Lopes")], registry_names={})
+
+    assert _first(result.provider)["last_name"] == "Lopes"

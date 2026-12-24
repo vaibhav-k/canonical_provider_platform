@@ -4,6 +4,8 @@ Compare approaches for recovering a provider's missing or invalid NPI, and measu
 
 The code is small on purpose. Each approach is a *matcher* that proposes the best NPI for a record with a score. A separate step decides whether to accept it or abstain, so you can change the threshold without rerunning matching.
 
+The repository also builds a provider directory from source records with the same matchers, and runs it in Microsoft Fabric: see [Provider directory and Fabric demo](#provider-directory-and-fabric-demo).
+
 ## Approaches
 
 | Name | What it does |
@@ -21,7 +23,7 @@ The code is small on purpose. Each approach is a *matcher* that proposes the bes
 
 Choose the classifier for the `ml-*` approaches with `--model logreg` (default) or `--model gbm`. The two Azure approaches are not in the default run, so `npifinder` needs no cloud resources; name them with `--approaches`.
 
-Scoring (`scoring.py`) is a weighted mean of last name, first name (nickname and initial aware), street, phone, suffix, specialty and ZIP, with weights 3, 2, 2, 2, 1.5, 1 and 0.5. Fields missing on either side are skipped. `ensemble-plus` also compares middle initials. A record is only compared with rows that share a cheap blocking key (same state and first three letters of the surname, same state and both initials, same phone, or same ZIP and house number), and rows in a different state are dropped.
+Scoring (`scoring.py`) is a weighted mean of last name, first name (nickname and initial aware), street, phone, suffix, specialty and ZIP, with weights 3, 2, 2, 2, 1.5, 1 and 0.5. Fields missing on either side are skipped. `ensemble-plus` also compares middle initials. A record is only compared with rows that share a cheap blocking key (same state and first three letters of the surname, same state and both initials, same phone, or same ZIP and house number), and rows in a different state are dropped. The match step of the canonical pipeline searches the registry more narrowly, because comparing on initials across a large registry is slow: same phone, same ZIP and house number, same first five surname letters and first initial, or the same two names in either order. A record lacking a first or last name is searched as widely as above.
 
 Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A prediction is accepted only if its **score** is at least `--threshold` and its **margin** over the best candidate with a different NPI is at least `--min-margin`. Otherwise the record is left without an NPI.
 
@@ -57,6 +59,9 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | `reviewcli.py` | The `npifinder-review` command (`queue`, `apply`; see [Review and audit](#review-and-audit)) |
 | `demo.py` | The `npifinder-demo` command: a local server and page for the Azure OpenAI approaches (see [Local demo](#local-demo)) |
 | `cli.py` | The `npifinder` command |
+| `canonical/` | Source records to a provider directory: `match.py`, `ids.py`, `survivorship.py`, `pipeline.py`, `incremental.py`, `decisions.py`, `npicheck.py`, `evaluate.py`, `slice.py`, `dac.py`, `store.py`, `contracts.py`, the Fabric side (`lake.py`, `appjob.py`, `serving.py`) and the `npifinder-canonical` command (`cli.py`) |
+| `fabric/` | The Fabric notebooks, the app database script (`sql/serving.sql`) and the web app (`app/`); see [fabric/README.md](fabric/README.md) |
+| `prompts/` | Editable copies of the chat model's system prompt |
 
 ## Setup
 
@@ -99,6 +104,10 @@ The tests need no data folder, no network and no credentials: they run on tiny h
 | `test_normalize.py` | Accent folding, missing values, suffix words, directionals, house numbers, phone extensions and non-ten-digit phones |
 | `test_abstain.py`, `test_recall.py`, `test_stress.py` | The guarded matcher, retrieval recall, degradation |
 | `test_defaults.py` | One source of truth for shared defaults; `requirements.txt` matches `pyproject.toml` |
+| `test_blocking.py` | The narrower candidate rules for a large registry keep the cases that matter |
+| `test_votes.py` | Counting the records behind each NPI (`ensemble-vote`) |
+| `test_scale.py`, `test_extract.py` | The streamed generator for large volumes; reading a real extract under its own column names |
+| `canonical/` | The provider directory: matching, IDs, survivorship, decisions and refreshes, saving tables, the app's job and its database tables, and the `npifinder-canonical` command |
 
 `factories.py` holds the shared tables and `StubClient`; `conftest.py` sets the `hypothesis` profile and clears the environment.
 
@@ -308,6 +317,23 @@ npifinder-review apply runs/<run_id> runs/<run_id>/review_queue.csv --data-dir d
 - `--spot-check N` adds N randomly chosen answers the app accepted, marked `spot_check`. Confirm them by writing the proposed NPI, or correct them. `apply` then prints the wrong rate of accepted answers among those checked, with a 95% interval. It is the only figure here that is measured on real records, and it takes about 770 checks with none wrong for the interval to end below 0.5% (zero wrong in 600 still allows 0.6%).
 - `apply` checks every entry (valid NPI, in the registry, reviewer named) and lists all problems at once. It writes `final.csv` (the final NPI for each record, who decided it and how: `accepted`, `confirmed`, `overridden`, `matched`, `no_match` or `pending`) and adds the reviewed records to `labels.csv` (use `--labels` to keep one file across runs). Labels from the review queue are not a random sample, so use only the spot checks for the wrong-rate estimate; the labels are for checking and training later.
 
+## Provider directory and Fabric demo
+
+`npifinder-canonical` goes past finding an NPI. It gives every source record a provider or a place in a review queue, groups records that have no NPI, chooses one value for each field with its source, date and confidence, and keeps provider and location IDs the same from one run to the next.
+
+```powershell
+npifinder-data nppes <NPPES zip> data\nppes.csv --states TX OK AR --taxonomy-map reference\nucc_taxonomy_26_1.csv
+npifinder-canonical slice --registry data\nppes.csv --out data\slice --providers 1000   # synthetic source records
+npifinder-canonical run --data data\slice --out runs\run1                               # add --llm to ask Azure OpenAI
+npifinder-canonical report --run runs\run1 --data data\slice                             # accuracy and gates
+```
+
+`run` with `--previous`, `--delta` and `--decisions` updates an earlier run. `dac` scores the matching on CMS's clinician file with its NPI hidden.
+
+In Fabric, notebooks 01 to 04 load, match, build and search the directory ([docs/demo_runbook.md](docs/demo_runbook.md)). Notebook 05 and the web app in `fabric/app` add search, review and upload in a browser ([fabric/README.md](fabric/README.md)). Only synthetic records and public NPPES have been used.
+
+Speed, measured in Fabric with Azure OpenAI on, after the narrower registry search: 29,811 records matched in about 3 minutes (about 21 minutes before), and 9,929 records in 98 seconds (about 7 minutes before).
+
 ## Add your own approach
 
 Write a class with a `name` and a `predict(records)` method that returns the columns in `matchers.PREDICTION_COLUMNS` (`record_id`, `predicted_npi`, `score`, `margin`, `method`), register it in `pipeline.build_matcher`, and add its name to `APPROACHES`. To plug a trained scorer into the existing candidate search instead, pass a `scorer` (a function from a record and its candidates to one score each) to `ReferenceMatcher`; `learned.LearnedScorer` is an example. Candidates not yet tried include a Fellegi-Sunter model (for example Splink) and a better "not in the reference" check. The LLM adjudicator and embedding retrieval exist (see [Azure OpenAI](#azure-openai)); they have a first single-run measurement only.
@@ -320,7 +346,7 @@ Write a class with a `name` and a `predict(records)` method that returns the col
 - `ensemble-llm` is measured on three seeds at two thresholds and `embedding` on one clean-data run (see [Azure OpenAI](#azure-openai)). The adjudicator can only help where the true provider is among the candidates, and it cannot fix a wrong merge caused by the true provider being absent from both references.
 - Weights and blocking keys are hand-set, not learned.
 - Only the primary practice location of each provider is matched. NPPES lists secondary locations in a separate file (`pl_pfile_*.csv`) that the reader does not use, so a record at a provider's second office may not find them. Two different people with the same name at one address are told apart only by the margin: the app answers neither and leaves both for review.
-- Matching is record against reference. It does not cluster providers or keep IDs stable between runs.
+- `npifinder` matches record against reference. It does not group providers or keep IDs stable between runs; `npifinder-canonical` does both (see [Provider directory and Fabric demo](#provider-directory-and-fabric-demo)).
 - The synthetic test is easier than real life in two ways: the registry holds every true provider with clean details, and each hidden-NPI record's provider has at least one other record with a valid NPI in the pool. Real NPPES data and real pools will score lower.
 - A deactivated NPI is still matched, but the answer is flagged: the results table gains a `deactivated` column that counts answers pointing at an NPI whose registry `status` is `deactivated`, and `flag_deactivated` adds an `npi_deactivated` column to the decisions (also written by `--output-dir`). Those answers should go to review. The monthly NPPES file holds almost no deactivated providers (the 5% sample used here has none), so this stays at 0 unless the registry has them.
 - The NPPES reader takes the first taxonomy code of each provider, which is usually but not always the primary one.

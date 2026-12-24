@@ -57,6 +57,20 @@ def _aged(previous: Run, as_of: date) -> set[str]:
     }
 
 
+def _renamed(previous: Run, registry: pd.DataFrame) -> set[str]:
+    """Providers whose name in NPPES is no longer the one the last run took."""
+    names = {r["npi"]: r for r in as_dicts(registry)[1]}
+    npi = {r["provider_id"]: r["npi"] for r in as_dicts(previous.canonical.provider)[1]}
+    return {
+        row["entity_id"]
+        for row in as_dicts(previous.canonical.lineage)[1]
+        if row["source_system"] == "nppes"
+        and row["band"] != "historical"
+        and names.get(npi.get(row["entity_id"], ""), {}).get(row["field"])
+        != row["value"]
+    }
+
+
 def _changed(previous: Run, matches: pd.DataFrame, delta: pd.DataFrame) -> set[str]:
     """Providers that gained, lost or had changed a record."""
     before = {r["record_id"]: r for r in as_dicts(previous.matches)[1]}
@@ -163,6 +177,7 @@ def run_incremental(
         _changed(previous, matched.matches, delta)
         | _decided(previous, matched.decisions, matched.matches)
         | _aged(previous, as_of)
+        | _renamed(previous, registry)
     )
     if not current.verified.equals(previous.inputs.verified):
         affected |= set(previous.canonical.provider["provider_id"].astype(str))
@@ -187,6 +202,7 @@ def run_incremental(
             if d["kind"] == "match"
             or d["item_id"].split("#")[0].partition("|")[0] in affected
         ],
+        registry,
     )
     canonical = _splice(previous.canonical, fresh, affected)
     run = finish(

@@ -191,8 +191,12 @@ def save_tables(
             ", ".join(f"`{c}` STRING" for c in columns),
         )
         writer = frame.write.format("delta")
-        writer = writer.mode("append" if name in append else "overwrite")
-        writer.option("overwriteSchema", "true").saveAsTable(f"{schema}.{name}")
+        if name in append:
+            # An older table may lack a column that a newer wheel writes.
+            writer = writer.mode("append").option("mergeSchema", "true")
+        else:
+            writer = writer.mode("overwrite").option("overwriteSchema", "true")
+        writer.saveAsTable(f"{schema}.{name}")
 
 
 def _by(table: pd.DataFrame, key: str) -> dict[str, list[Row]]:
@@ -200,6 +204,41 @@ def _by(table: pd.DataFrame, key: str) -> dict[str, list[Row]]:
     for row in as_dicts(table)[1]:
         grouped.setdefault(row[key], []).append(row)
     return grouped
+
+
+def active_sites(run: Run) -> list[Row]:
+    """
+    Every active practice location, with ``SEARCH_COLUMNS`` and ``location_id``.
+
+    Sorted by name, provider and address.
+    """
+    tables = run.canonical
+    places = {r["location_id"]: r for r in as_dicts(tables.location)[1]}
+    providers = {r["provider_id"]: r for r in as_dicts(tables.provider)[1]}
+    specialties = _by(tables.specialty, "provider_id")
+    found: list[Row] = []
+    for site in as_dicts(tables.provider_at_location)[1]:
+        if site["band"] != "active":
+            continue
+        provider = providers[site["provider_id"]]
+        row = (
+            site
+            | places[site["location_id"]]
+            | {
+                "npi": provider["npi"],
+                "name": " ".join(
+                    provider[c] for c in ("first_name", "last_name") if provider[c]
+                ),
+                "specialty": ", ".join(
+                    r["specialty"]
+                    for r in specialties.get(site["provider_id"], [])
+                    if r["band"] == "active"
+                ),
+            }
+        )
+        found.append({c: row[c] for c in (*SEARCH_COLUMNS, "location_id")})
+    found.sort(key=lambda r: (r["name"], r["provider_id"], r["address"]))
+    return found
 
 
 def search_providers(
@@ -218,31 +257,14 @@ def search_providers(
     ``name`` and ``specialty`` match part of the text; the others match the whole
     value. Case is ignored.
     """
-    tables = run.canonical
-    places = {r["location_id"]: r for r in as_dicts(tables.location)[1]}
-    providers = {r["provider_id"]: r for r in as_dicts(tables.provider)[1]}
-    specialties = _by(tables.specialty, "provider_id")
     wanted = {"city": city, "state": state, "zip": zip_code}
-    found: list[Row] = []
-    for site in as_dicts(tables.provider_at_location)[1]:
-        provider = providers[site["provider_id"]]
-        place = places[site["location_id"]]
-        full = " ".join(provider[c] for c in ("first_name", "last_name") if provider[c])
-        taught = ", ".join(
-            r["specialty"]
-            for r in specialties.get(site["provider_id"], [])
-            if r["band"] == "active"
-        )
-        if (
-            site["band"] != "active"
-            or name.casefold() not in full.casefold()
-            or specialty.casefold() not in taught.casefold()
-            or any(v and v.casefold() != place[k].casefold() for k, v in wanted.items())
-        ):
-            continue
-        row = site | place | {"npi": provider["npi"], "name": full}
-        found.append({c: (row | {"specialty": taught})[c] for c in SEARCH_COLUMNS})
-    found.sort(key=lambda r: (r["name"], r["provider_id"], r["address"]))
+    found = [
+        {c: row[c] for c in SEARCH_COLUMNS}
+        for row in active_sites(run)
+        if name.casefold() in row["name"].casefold()
+        and specialty.casefold() in row["specialty"].casefold()
+        and all(not v or v.casefold() == row[k].casefold() for k, v in wanted.items())
+    ]
     return rows_to_frame(SEARCH_COLUMNS, found[:limit])
 
 

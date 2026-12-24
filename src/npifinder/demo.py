@@ -668,12 +668,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         """The endpoints that can spend model requests."""
+        # Read first: closing on an unread body resets the connection on Windows,
+        # so the caller would never see why it was refused.
+        body = self._body()
         if not self._allowed():
             return
         if self.headers.get("X-NPI-Demo") != "1":
             self._json(403, {"error": "missing X-NPI-Demo header"})
             return
-        body = self._body()
         if body is None:
             self._json(400, {"error": "expected a JSON object"})
             return

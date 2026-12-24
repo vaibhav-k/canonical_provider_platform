@@ -15,13 +15,15 @@ from datetime import date
 
 import pandas as pd
 
-from ..normalize import norm_street, norm_zip
+from ..normalize import norm_zip
 from ..stress import as_dicts, rows_to_frame
-from .ids import location_id
+from .ids import location_id, street_without_unit
 
 Row = dict[str, str]
 
 PROVIDER_FIELDS = ("first_name", "middle_name", "last_name", "suffix", "credential")
+# The name fields NPPES settles for a provider with an NPI.
+_OFFICIAL_FIELDS = ("first_name", "last_name")
 _PLACE_FIELDS = ("address", "city", "state", "zip")
 _SITE_FIELDS = ("suite", "phone", "hours", "accepting_new_patients")
 _HISTORICAL = "historical"
@@ -202,7 +204,9 @@ class _Gathered:
                     {"record_id": row["record_id"], "provider_id": provider}
                 )
                 self.networks.add((provider, group))
-            place = places.get((norm_street(row["address"]), row["state"].upper()))
+            place = places.get(
+                (street_without_unit(row["address"]), row["state"].upper())
+            )
             if place is not None:
                 self._site(provider, row, place, source)
 
@@ -249,7 +253,7 @@ def _places(rows: list[Row]) -> dict[tuple[str, str], Row]:
     """
     seen: dict[tuple[str, str], list[Row]] = defaultdict(list)
     for row in rows:
-        street = norm_street(row["address"])
+        street = street_without_unit(row["address"])
         if street:
             seen[(street, row["state"].upper())].append(row)
     places: dict[tuple[str, str], Row] = {}
@@ -345,12 +349,28 @@ def _field_rows(
     return rows
 
 
+def _official(
+    claims: list[_Claim], key: tuple[str, str], value: str, ruled: _Ruled
+) -> list[_Claim]:
+    """
+    The NPPES name in place of what sources say, unless a reviewer has ruled.
+
+    It takes the latest date of the field's own claims, not the day of the run, so that
+    an incremental run dates it as a full run does.
+    """
+    if ruled.verified.get(key) or value in ruled.retired.get(key, set()):
+        return claims
+    day = max(c.day for c in claims)
+    return [_Claim(value, "nppes", "nppes", day, verified=True)]
+
+
 def _resolve_entity(
     gathered: _Gathered,
     entity: str,
     as_of: date,
     bands: Bands,
     ruled: _Ruled,
+    official: Row,
 ) -> list[Row]:
     facts = gathered.entities[entity]
     provider, _, location = entity.partition("|")
@@ -364,6 +384,8 @@ def _resolve_entity(
         )
     rows: list[Row] = []
     for name, claims in facts.claims.items():
+        if not location and name in _OFFICIAL_FIELDS and official.get(name):
+            claims = _official(claims, (entity, name), official[name], ruled)
         rows += _field_rows(entity, name, claims, ruled, as_of, bands, confidence)
     if gone:
         for row in rows:
@@ -372,11 +394,17 @@ def _resolve_entity(
 
 
 def _resolve(
-    gathered: _Gathered, as_of: date, bands: Bands, ruled: _Ruled
+    gathered: _Gathered,
+    as_of: date,
+    bands: Bands,
+    ruled: _Ruled,
+    official: Mapping[str, Row],
 ) -> dict[str, list[Row]]:
     """One lineage row for every field of every entity, and one per retired value."""
     return {
-        entity: _resolve_entity(gathered, entity, as_of, bands, ruled)
+        entity: _resolve_entity(
+            gathered, entity, as_of, bands, ruled, official.get(entity, {})
+        )
         for entity in gathered.entities
     }
 
@@ -498,6 +526,7 @@ def survive(
     *,
     taxonomy: Mapping[str, str],
     decisions: Sequence[Row] = (),
+    registry_names: Mapping[str, Row] | None = None,
 ) -> Canonical:
     """
     Build the canonical tables from matched records.
@@ -513,6 +542,8 @@ def survive(
         taxonomy: Source spelling of a specialty to its standard name.
         decisions: Reviewer decisions on facts: ``entity_id``, ``field``, ``value``,
             ``decision`` (``verify`` or ``retire``) and ``decided_at``.
+        registry_names: NPI to its NPPES ``first_name`` and ``last_name``, which
+            replace what sources say of a provider with that NPI.
     """
     matched = as_dicts(matches)[1]
     owner = {m["record_id"]: m["provider_id"] for m in matched}
@@ -527,7 +558,9 @@ def survive(
     for provider, rows in sorted(_by_provider(as_dicts(records)[1], owner).items()):
         # Verified rows go in with the records, so both use the same locations.
         gathered.add(provider, rows, confirmed.get(provider, []))
-    resolved = _resolve(gathered, as_of, bands, _Ruled(decisions))
+    names = registry_names or {}
+    official = {p: names[n] for p, n in npi.items() if n in names}
+    resolved = _resolve(gathered, as_of, bands, _Ruled(decisions), official)
     previous = [] if previous_lineage is None else as_dicts(previous_lineage)[1]
     kept, changes = (
         ([], []) if previous_lineage is None else _compare(resolved, previous)

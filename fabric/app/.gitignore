@@ -1,0 +1,11 @@
+node_modules
+dist
+*.tsbuildinfo
+*.local
+.temp
+
+# Written by the Rayfin CLI; some hold secrets.
+rayfin/.env*
+rayfin/.deployments.json
+rayfin/.temp/
+rayfin.config.json

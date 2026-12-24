@@ -347,3 +347,28 @@ def test_a_decision_needs_a_reviewer() -> None:
 
     with pytest.raises(ValueError, match="reviewer"):
         apply_decisions(_full(), decisions)
+
+
+def test_a_changed_nppes_name_reaches_an_incremental_run() -> None:
+    first = _full()
+    renamed = registry()
+    renamed["last_name"] = [
+        "Lopez-Diaz" if name == "Lopez" else name for name in renamed["last_name"]
+    ]
+    empty = rows_to_frame(RECORD_COLUMNS, [])
+
+    second = run_incremental(
+        first,
+        empty,
+        inputs=first.inputs,
+        registry=renamed,
+        client=None,
+        decisions=_decisions(),
+        as_of=DAY,
+    )
+    whole = run_full(
+        _inputs(_rows()), registry=renamed, client=None, as_of=DAY, previous=first
+    )
+
+    assert "Lopez-Diaz" in set(second.canonical.provider["last_name"])
+    _same_tables(second, whole)

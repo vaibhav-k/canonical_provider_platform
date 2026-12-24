@@ -9,10 +9,14 @@ Synthetic records and public NPPES only. No Perspecta data.
 | Workspace | `perspecta-demo-dev` (Fabric trial) | created |
 | Lakehouse | `demo`, with schemas | created |
 | Environment | `npifinder-env` | holds the wheel you upload |
+| Tables | `bronze`, `silver`, `app_silver` | written by notebooks 01, 03 and 05 |
+| SQL database | `appserving` | created; used by the web app |
+| Web app | `fabric/app` | built, not deployed yet |
 
 Not built yet: the ingest and refresh pipelines, the Gold warehouse and dbt models,
-the serving database, the User Data Functions, the Power BI report, security roles
-and the qa and prod workspaces. Until then, search and review run in notebook 04.
+the Power BI report and the qa and prod workspaces. Until the web app is deployed,
+search and review run in notebook 04. The app is covered in
+[fabric/README.md](../fabric/README.md).
 
 ## 1. Make the data (laptop, once)
 
@@ -25,16 +29,20 @@ npifinder-canonical slice --registry data\nppes.csv --out data\slice --providers
 ```
 
 Start with 1,000 providers (about 30,000 records). On a two-core test machine a run
-of that size took about 3.5 minutes without Azure OpenAI.
+of that size took about 2 minutes without Azure OpenAI. In Fabric with Azure OpenAI
+on, matching 29,811 records took about 3 minutes and 91 model calls.
 
 ## 2. Load Fabric (once)
 
 1. In `demo`, under **Files**, make a folder `demo`, then upload the `data\slice`
    folder into it and rename it to `data`, so that `Files/demo/data/records.csv`
    exists.
-2. In `npifinder-env`, add `dist\npi_finder-0.6.0-py3-none-any.whl` as a custom
-   library, then **Publish**. Publishing takes several minutes.
-3. In the workspace, **Import > Notebook** the four files in `fabric\notebooks`.
+2. Build the wheel (`python -m pip install build`, then `python -m build --wheel`).
+   In `npifinder-env`, add `dist\npi_finder-0.7.1-py3-none-any.whl` as a custom
+   library, **Save**, then **Publish** > **Publish all**. Publishing takes several
+   minutes. To replace a wheel, give the new one a higher version number, because
+   a file with the same name may not count as a change.
+3. In the workspace, **Import > Notebook** files `01` to `04` in `fabric\notebooks`.
 4. In each notebook, attach the `demo` lakehouse as default and pick `npifinder-env`.
 
 ## 3. Run
@@ -45,7 +53,8 @@ Check: `bronze.records` has as many rows as `records.csv`, and `silver.matches` 
 the same number.
 
 To record a decision, set `ITEM` in notebook 04, run that cell, then run 02 and 03.
-The record leaves the exception list.
+The record leaves the exception list. `Files/demo/decisions.csv` appears with the
+first decision.
 
 ## Azure OpenAI (optional)
 

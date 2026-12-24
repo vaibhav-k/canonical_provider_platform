@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -299,6 +300,24 @@ def test_asking_the_model_needs_a_post_with_the_demo_header(running: Any) -> Non
     assert status == 200
     assert json.loads(text)["asked"] is True
     assert len(stub.prompts) == 1
+
+
+def test_a_refused_post_is_answered_only_after_its_body_is_read(running: Any) -> None:
+    port, _ = running
+    body = b'{"record": "b1"}'
+    head = (
+        f"POST /api/review HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+        f"Content-Length: {len(body)}\r\n\r\n"
+    )
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(head.encode())
+        sock.settimeout(0.5)
+        # Closing with the body unread resets the connection on Windows.
+        with pytest.raises(TimeoutError):
+            sock.recv(1)
+        sock.settimeout(5)
+        sock.sendall(body)
+        assert sock.recv(64).startswith(b"HTTP/1.0 403")
 
 
 def test_a_request_for_a_foreign_host_is_refused(running: Any) -> None:
