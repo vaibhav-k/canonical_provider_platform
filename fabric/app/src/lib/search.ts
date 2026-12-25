@@ -25,6 +25,11 @@ export interface Filter {
   zip?: { startsWith: string };
 }
 
+/** What a search box holds after typing: the NPI box takes ten digits at most. */
+export function typed(field: keyof SearchForm, value: string): string {
+  return field === 'npi' ? value.replace(/\D/g, '').slice(0, 10) : value;
+}
+
 /** The database filter for the filled-in fields, or undefined for all rows. */
 export function buildFilter(form: SearchForm): Filter | undefined {
   const name = form.name.trim();

@@ -163,6 +163,7 @@ export async function connect(): Promise<Session> {
         'state',
         'source_system',
         'source_date',
+        'details',
       ])
         .where({ record_id: { in: recordIds } })
         .first(recordIds.length)

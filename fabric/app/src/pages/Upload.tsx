@@ -1,10 +1,10 @@
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { Fragment, useEffect, useState, type ChangeEvent } from 'react';
 
 import { STARTED, queueRefresh, sendUpload } from '../lib/jobs';
 import { RECORD_COLUMNS, parseRecords, template, type Parsed } from '../lib/records';
-import { findReplaced, type Replaced } from '../lib/replaced';
+import { changes, findReplaced, type Replaced, type Shown } from '../lib/replaced';
 import { errorText } from '../lib/review';
-import type { Api, HeldRecord, Job, UploadRow } from '../services/api';
+import type { Api, Job, UploadRow } from '../services/api';
 
 const PREVIEW = 20;
 const NONE: NonNullable<Parsed['rows']> = [];
@@ -41,12 +41,19 @@ function Outcome({ api, uploadId, job }: { api: Api; uploadId: string; job?: Job
   );
 }
 
+/** One side of a replacement, on one line, with what changes marked. */
+function Line({ parts }: { parts: Shown[] }) {
+  return parts.map((p, i) => (
+    <Fragment key={i}>
+      {i > 0 && ' · '}
+      {p.label && `${p.label} `}
+      {p.differs ? <mark>{p.text}</mark> : p.text}
+    </Fragment>
+  ));
+}
+
 /** Each record the file would replace, as held now and as the file has it. */
 function Replacing({ replaced }: { replaced: Replaced[] }) {
-  const line = (r: HeldRecord) =>
-    [r.name, r.address, r.city, r.state, r.source_system, r.source_date]
-      .filter(Boolean)
-      .join(' · ');
   return (
     <>
       <p className="problem">
@@ -64,16 +71,21 @@ function Replacing({ replaced }: { replaced: Replaced[] }) {
             </tr>
           </thead>
           <tbody>
-            {replaced.slice(0, PREVIEW).map(({ record_id, now, waiting, next }) => (
-              <tr key={record_id}>
-                <td>{record_id}</td>
-                <td>
-                  {line(now)}
-                  {waiting ? ' (uploaded, not yet run)' : ''}
-                </td>
-                <td>{line(next)}</td>
-              </tr>
-            ))}
+            {replaced.slice(0, PREVIEW).map(({ record_id, now, waiting, next }) => {
+              const sides = changes(now, next);
+              return (
+                <tr key={record_id}>
+                  <td>{record_id}</td>
+                  <td>
+                    <Line parts={sides.now} />
+                    {waiting ? ' (uploaded, not yet run)' : ''}
+                  </td>
+                  <td>
+                    <Line parts={sides.next} />
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

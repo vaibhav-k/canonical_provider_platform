@@ -100,6 +100,17 @@ def test_every_record_held_is_listed_so_an_upload_can_say_what_it_replaces() -> 
     assert held[one]["last_name"] in listed[one]["name"]
 
 
+def test_a_held_record_keeps_every_other_value_an_upload_could_change() -> None:
+    held = {r["record_id"]: r for r in as_dicts(_run().inputs.records)[1]}
+
+    for row in _tables()["source_record"]:
+        record = held[row["record_id"]]
+        others = json.loads(row["details"])
+        shown = {"record_id", "address", "city", "state", "source_system"}
+        shown |= {"source_date", "first_name", "middle_name", "last_name", "suffix"}
+        assert others == {c: v for c, v in record.items() if c not in shown and v}
+
+
 def test_a_review_item_shows_what_a_reviewer_compares() -> None:
     held = {r["record_id"]: r for r in as_dicts(_run().inputs.records)[1]}
     known = {r["npi"]: r for r in as_dicts(big_registry(80))[1]}

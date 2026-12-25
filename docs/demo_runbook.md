@@ -38,7 +38,7 @@ on, matching 29,811 records took about 3 minutes and 91 model calls.
    folder into it and rename it to `data`, so that `Files/demo/data/records.csv`
    exists.
 2. Build the wheel (`python -m pip install build`, then `python -m build --wheel`).
-   In `npifinder-env`, add `dist\npi_finder-0.7.5-py3-none-any.whl` as a custom
+   In `npifinder-env`, add `dist\npi_finder-0.7.6-py3-none-any.whl` as a custom
    library, **Save**, then **Publish** > **Publish all**. Publishing takes several
    minutes. To replace a wheel, give the new one a higher version number, because
    a file with the same name may not count as a change.

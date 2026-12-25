@@ -67,6 +67,8 @@ export interface HeldRecord {
   state: string;
   source_system: string;
   source_date: string;
+  /** The other values as JSON; empty for a record published before 0.7.6. */
+  details: string;
 }
 
 export interface NewUpload {

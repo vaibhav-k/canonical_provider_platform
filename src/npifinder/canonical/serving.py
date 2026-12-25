@@ -44,8 +44,22 @@ _TABLES: dict[str, list[str]] = {
         "state",
         "source_system",
         "source_date",
+        "details",
     ],
 }
+
+# What an upload can change that has no column of its own in ``source_record``.
+_DETAILS = (
+    "quality_tier",
+    "npi",
+    "credential",
+    "specialty",
+    "suite",
+    "zip",
+    "phone",
+    "hours",
+    "accepting_new_patients",
+)
 
 
 class Cursor(Protocol):
@@ -118,7 +132,11 @@ def _source_records(run: Run) -> list[Row]:
     """Every record held, so an upload can say which ones it would replace."""
     kept = ("record_id", "address", "city", "state", "source_system", "source_date")
     return [
-        {c: record[c] for c in kept} | {"name": _name(record)}
+        {c: record[c] for c in kept}
+        | {
+            "name": _name(record),
+            "details": json.dumps({c: record[c] for c in _DETAILS if record.get(c)}),
+        }
         for record in as_dicts(run.inputs.records)[1]
     ]
 

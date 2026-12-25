@@ -15,4 +15,5 @@ export class SourceRecord extends Source({
   @text() state!: string;
   @text() source_system!: string;
   @text() source_date!: string;
+  @text() details!: string;
 }

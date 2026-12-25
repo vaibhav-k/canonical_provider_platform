@@ -54,6 +54,7 @@ CREATE TABLE app.source_record (
     state NVARCHAR(50) NOT NULL,
     source_system NVARCHAR(200) NOT NULL,
     source_date NVARCHAR(10) NOT NULL,
+    details NVARCHAR(MAX) NOT NULL DEFAULT '',
     PRIMARY KEY (record_id)
 );
 

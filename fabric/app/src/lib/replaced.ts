@@ -1,5 +1,6 @@
 /** Which records an upload would replace, so the sender can see them first. */
 import type { Api, HeldRecord } from '../services/api';
+import type { Part } from './compare';
 import type { UploadRecord } from './records';
 
 export interface Replaced {
@@ -14,6 +15,42 @@ export interface Replaced {
 
 const AT_A_TIME = 100;
 
+const SHOWN = ['name', 'address', 'city', 'state', 'source_system', 'source_date'] as const;
+
+/** Values left off the line unless they change. */
+const DETAILS = {
+  quality_tier: 'Quality tier',
+  npi: 'NPI',
+  credential: 'Credential',
+  specialty: 'Specialty',
+  suite: 'Suite',
+  zip: 'ZIP',
+  phone: 'Phone',
+  hours: 'Hours',
+  accepting_new_patients: 'Accepting new patients',
+};
+
+export interface Shown extends Part {
+  label?: string;
+}
+
+/** Both sides of a replacement, value by value, with those that differ marked. */
+export function changes(now: HeldRecord, next: HeldRecord): { now: Shown[]; next: Shown[] } {
+  const fields = SHOWN.filter((f) => now[f] || next[f]);
+  const values = (record: HeldRecord) =>
+    JSON.parse(record.details || '{}') as Record<string, string>;
+  const [was, will] = [values(now), values(next)];
+  // A record published without details cannot say what of them changes.
+  const changed = now.details
+    ? Object.entries(DETAILS).filter(([f]) => (was[f] ?? '') !== (will[f] ?? ''))
+    : [];
+  const side = (record: HeldRecord, others: Record<string, string>): Shown[] => [
+    ...fields.map((f) => ({ text: record[f] || '—', differs: now[f] !== next[f] })),
+    ...changed.map(([f, label]) => ({ label, text: others[f] || '—', differs: true })),
+  ];
+  return { now: side(now, was), next: side(next, will) };
+}
+
 function asHeld(row: UploadRecord): HeldRecord {
   const text = (column: string) => row[column]?.trim() ?? '';
   return {
@@ -27,6 +64,13 @@ function asHeld(row: UploadRecord): HeldRecord {
     state: text('state'),
     source_system: text('source_system'),
     source_date: text('source_date'),
+    details: JSON.stringify(
+      Object.fromEntries(
+        Object.keys(DETAILS)
+          .map((column) => [column, text(column)])
+          .filter(([, value]) => value),
+      ),
+    ),
   };
 }
 
