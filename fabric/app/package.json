@@ -29,5 +29,9 @@
     "typescript": "^5.8.3",
     "vite": "^7.3.2",
     "vitest": "^3.2.4"
+  },
+  "allowScripts": {
+    "keytar@7.9.0": true,
+    "@azure/msal-node-extensions@1.5.32": true
   }
 }

@@ -1,0 +1,2 @@
+record_id,source_system,quality_tier,npi,first_name,middle_name,last_name,suffix,credential,specialty,address,suite,city,state,zip,phone,source_date,hours,accepting_new_patients
+DEMO-0001,demo_upload,B,,Zelda,,Quillfeather,,MD,Family Medicine,500 Replacement Road,,Austin,TX,78704,512-555-0111,2026-12-24,Mon-Fri 08:00-17:00,Y

@@ -1,3 +1,4 @@
+import { plainRunMessage } from '../lib/errors';
 import type { Job } from '../services/api';
 
 const WORDS: Record<string, string> = {
@@ -13,7 +14,7 @@ export function JobStatus({ job, problem }: { job?: Job; problem: string }) {
   return (
     <p className={job.status === 'failed' ? 'problem' : 'status'} role="status">
       Last run: {WORDS[job.status] ?? job.status}
-      {job.message && ` — ${job.message}`}
+      {job.message && ` — ${plainRunMessage(job.message)}`}
     </p>
   );
 }

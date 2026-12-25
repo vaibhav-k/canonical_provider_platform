@@ -6,7 +6,7 @@ Synthetic records and public NPPES only. Plan:
 The notebooks, `sql/serving.sql`, the upload and decision checks, the job runner and
 the web app in `fabric/app` are built. Notebooks `01` to `05` have run in Fabric,
 including the app's first job: 9,929 records in 98 seconds with 51 model calls. The
-web app has not been deployed yet.
+web app was deployed on 25 December 2026.
 
 ## Checked (23 December 2026)
 
@@ -17,7 +17,7 @@ web app has not been deployed yet.
 ## Set up the data side
 
 1. Build the wheel (`python -m pip install build`, then `python -m build --wheel`), add
-   `npi_finder-0.7.2` to the environment `npifinder-env` in place of the older wheel,
+   `npi_finder-0.7.4` to the environment `npifinder-env` in place of the older wheel,
    then **Save** and **Publish** > **Publish all**.
 2. Make the app's data on the laptop, then upload the folder to
    `Files/app/data` in lakehouse `demo`:
@@ -28,7 +28,8 @@ web app has not been deployed yet.
 
 3. Create a SQL database named `appserving`. Open the **SQL database** item (not its
    SQL analytics endpoint, which is read-only) and run `fabric/sql/serving.sql` in a
-   new query. Seven tables should appear.
+   new query. Eight tables should appear.
+   For a database made before 0.7.3, see [Upgrade to 0.7.3](#upgrade-to-073) instead.
 4. Import `fabric/notebooks/05_app_job.ipynb`, attach lakehouse `demo` as its default
    and environment `npifinder-env`, and fill in `SERVER` and `DATABASE`.
 5. In a query on the same SQL database, queue the first run:
@@ -38,6 +39,28 @@ web app has not been deployed yet.
    ```
 
 6. Run the notebook. Then `SELECT status, message FROM app.job;` should show `done`.
+
+## Upgrade to 0.7.3
+
+In this order, so that the app never reads a table that is not there or still empty:
+
+1. In a query on the `appserving` SQL database, run `fabric/sql/upgrade_0_7_3.sql` once.
+2. Build the current wheel and publish it to `npifinder-env` (step 1 above).
+3. Queue a run and run notebook `05_app_job` with the Azure OpenAI values filled in:
+   `INSERT INTO app.job (job_id, kind) VALUES (NEWID(), 'refresh');`
+   Use `'seed'` to run everything in `Files/app/data` again from the start; decisions
+   already stored are applied by the next `'refresh'`.
+4. Redeploy the app: `npx rayfin up --workspace-id <workspaceId>` in `fabric\app`.
+
+## Upgrade to 0.7.4
+
+The review screen now shows each candidate's rules score and the model's pick, even
+when it was too doubtful to accept. The database does not change.
+
+1. Build the 0.7.4 wheel and publish it to `npifinder-env` (step 1 above).
+2. Queue a `'refresh'` run and run notebook `05_app_job` with the Azure OpenAI values
+   filled in. Items from an earlier run show no scores until then.
+3. Redeploy the app.
 
 ## Deploy the web app
 
@@ -59,8 +82,20 @@ Do this after the first run shows `done`.
 
 4. Open the app from the workspace. Search, open one provider, decide one review item
    and upload the template file.
+
+   - **Search** takes a name, NPI, specialty, city, state or ZIP, lists one row per
+     provider and opens the details beside the list on a wide screen.
+   - **Upload** lists the rows that reuse a record ID, and waits for a tick before it
+     replaces those records.
+   - **Review** puts the newest uploads first, shows the record beside each candidate
+     and asks you to confirm. It shows 20 records a page, with a filter. **Undo**,
+     under Decisions made, deletes a decision and runs again. Any app user can undo any
+     user's decision; earlier runs keep the decisions they applied in
+     `app_decisions.csv`.
 5. Another user also needs access to the app and the database, and the role:
    `ALTER ROLE app_user ADD MEMBER [someone@your.tenant];`
+   `app_user` can do everything in the app. For separate viewer, reviewer and uploader
+   roles, run `sql/upgrade_roles.sql` once and use those instead.
 
 To test the app's logic without Fabric: `npm test` in `fabric/app`.
 
@@ -73,7 +108,7 @@ To test the app's logic without Fabric: `npm test` in `fabric/app`.
   first run).
 - A job stuck in `queued` or `running`:
   `UPDATE app.job SET status = 'failed' WHERE status IN ('queued', 'running');`
-- A review item marked as refused cannot be decided again from the app:
-  `DELETE FROM app.decision WHERE item_id = '<id>';`
+- A review item marked as refused: choose **Undo** on it under Decisions made, then
+  decide again.
 - An upload that makes every job fail:
   `UPDATE app.upload SET job_id = 'skipped' WHERE upload_id = '<id>';`

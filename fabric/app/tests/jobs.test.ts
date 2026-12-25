@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyDecisions, queueRefresh, sendUpload } from '../src/lib/jobs';
+import {
+  applyDecisions,
+  queueRefresh,
+  sendUpload,
+  undoDecision,
+} from '../src/lib/jobs';
 import { fakeApi } from './fake';
 
 describe('queueRefresh', () => {
@@ -109,6 +114,24 @@ describe('applyDecisions', () => {
     api.decide = () => Promise.reject(new Error('denied'));
     const result = await applyDecisions(api, [decision('a')]);
     expect(result).toEqual({ saved: [], problems: ['a: denied'], message: '' });
+    expect(api.jobs).toHaveLength(0);
+  });
+});
+
+describe('undoDecision', () => {
+  it('removes the decision and asks for a run', async () => {
+    const api = fakeApi();
+    api.removed = [];
+    expect(await undoDecision(api, 'R1')).toBe('Run started.');
+    expect(api.removed).toEqual(['R1']);
+    expect(api.jobs).toHaveLength(1);
+    expect(api.started).toBe(1);
+  });
+
+  it('asks for no run when the decision could not be removed', async () => {
+    const api = fakeApi();
+    api.removeDecision = () => Promise.reject(new Error('denied'));
+    await expect(undoDecision(api, 'R1')).rejects.toThrow('denied');
     expect(api.jobs).toHaveLength(0);
   });
 });

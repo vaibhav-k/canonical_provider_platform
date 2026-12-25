@@ -249,3 +249,24 @@ def test_the_registry_is_not_searched_on_initials_alone(
     run([stranger(first_name="Ramona", last_name="Price")])
 
     assert compared["registry"] == 0
+
+
+def test_a_doubtful_record_keeps_each_candidate_score() -> None:
+    row = run([borderline()])["B1"]
+
+    scores = dict(p.split(":") for p in row["candidate_scores"].split(";"))
+    assert set(scores) == set(row["candidates"].split(";"))
+    assert all(0 < float(s) <= 1 for s in scores.values())
+    assert row["leaning"] == ""
+
+
+def test_a_pick_too_doubtful_to_accept_is_kept_for_the_reviewer() -> None:
+    row = run([borderline()], Fake("1", "medium"))["B1"]
+
+    assert row["outcome"] == "needs_review"
+    assert row["leaning"] == row["candidates"].split(";")[0]
+    assert row["confidence"] == "medium"
+
+
+def test_an_accepted_match_leans_nowhere() -> None:
+    assert run([record("R1")])["R1"]["leaning"] == ""

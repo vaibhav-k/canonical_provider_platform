@@ -41,6 +41,9 @@ MATCH_COLUMNS = (
     "reason",
     "method",
     "candidates",
+    # For the reviewer: candidate "npi:score" pairs, and a pick too doubtful to accept.
+    "candidate_scores",
+    "leaning",
 )
 
 
@@ -127,6 +130,8 @@ class _Matcher:
             reason="the matched NPI is deactivated",
             method=row["method"],
             candidates=";".join(dict.fromkeys([row["npi"], *options])),
+            candidate_scores=row["candidate_scores"],
+            leaning=row["npi"] if row["method"] == "adjudicator" else "",
         )
 
     def _placed(self, record: Row, scored: _Scored) -> Row:
@@ -138,10 +143,18 @@ class _Matcher:
             if score_ >= self.settings.min_score
         ]
         listed = ";".join(number for number, _ in options)
+        scores = ";".join(
+            f"{number}:{score_:.4f}"
+            for number, score_, _ in scored.candidates.get(record_id, [])
+            if score_ >= self.settings.min_score
+        )
         if npi and score >= self.threshold and margin >= self.min_margin:
             return _row("match", npi=npi, score=score, method="ensemble-vote")
         if options:
-            return self._adjudicate(record, options) | {"candidates": listed}
+            return self._adjudicate(record, options) | {
+                "candidates": listed,
+                "candidate_scores": scores,
+            }
         away = self._across_states(record)
         if away:
             return _row(
@@ -172,6 +185,7 @@ class _Matcher:
             confidence=verdict.confidence,
             reason=verdict.error or verdict.reason or "the model was not sure",
             method="adjudicator",
+            leaning=verdict.npi,
         )
 
 
@@ -184,6 +198,8 @@ def _row(
     reason: str = "",
     method: str = "",
     candidates: str = "",
+    candidate_scores: str = "",
+    leaning: str = "",
 ) -> Row:
     return {
         "npi": npi,
@@ -193,6 +209,8 @@ def _row(
         "reason": reason,
         "method": method,
         "candidates": candidates,
+        "candidate_scores": candidate_scores,
+        "leaning": leaning,
     }
 
 

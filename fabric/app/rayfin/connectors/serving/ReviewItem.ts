@@ -9,6 +9,7 @@ export class ReviewItem extends Source({
   primaryKey: ['item_id'],
 }) {
   @text() item_id!: string;
+  @text() npi!: string;
   @text() name!: string;
   @text() address!: string;
   @text() city!: string;

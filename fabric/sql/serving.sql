@@ -33,6 +33,7 @@ CREATE TABLE app.fact (
 
 CREATE TABLE app.review_item (
     item_id NVARCHAR(100) NOT NULL,
+    npi NVARCHAR(10) NOT NULL DEFAULT '',
     name NVARCHAR(700) NOT NULL,
     address NVARCHAR(400) NOT NULL,
     city NVARCHAR(200) NOT NULL,
@@ -43,6 +44,17 @@ CREATE TABLE app.review_item (
     reason NVARCHAR(2000) NOT NULL,
     candidates NVARCHAR(MAX) NOT NULL,
     PRIMARY KEY (item_id)
+);
+
+CREATE TABLE app.source_record (
+    record_id NVARCHAR(100) NOT NULL,
+    name NVARCHAR(700) NOT NULL,
+    address NVARCHAR(400) NOT NULL,
+    city NVARCHAR(200) NOT NULL,
+    state NVARCHAR(50) NOT NULL,
+    source_system NVARCHAR(200) NOT NULL,
+    source_date NVARCHAR(10) NOT NULL,
+    PRIMARY KEY (record_id)
 );
 
 CREATE TABLE app.decision (
@@ -96,7 +108,7 @@ GO
 -- Give app users this role: ALTER ROLE app_user ADD MEMBER [someone@your.tenant];
 CREATE ROLE app_user;
 GRANT SELECT ON SCHEMA::app TO app_user;
-GRANT INSERT ON app.decision TO app_user;
+GRANT INSERT, DELETE ON app.decision TO app_user;
 GRANT INSERT ON app.upload TO app_user;
 GRANT INSERT ON app.upload_row TO app_user;
 GRANT INSERT ON app.job TO app_user;

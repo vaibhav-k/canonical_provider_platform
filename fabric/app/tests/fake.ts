@@ -1,4 +1,5 @@
-import type { Api, Job, NewUpload, NewUploadRow } from '../src/services/api';
+import type { UploadRecord } from '../src/lib/records';
+import type { Api, HeldRecord, Job, NewUpload, NewUploadRow } from '../src/services/api';
 
 export interface FakeApi extends Api {
   jobs: Job[];
@@ -7,6 +8,9 @@ export interface FakeApi extends Api {
   started: number;
   startFails: boolean;
   failRow: number;
+  held: HeldRecord[];
+  waiting: UploadRecord[];
+  removed: string[];
 }
 
 /** An in-memory stand-in for the app database. */
@@ -18,6 +22,18 @@ export function fakeApi(): FakeApi {
     started: 0,
     startFails: false,
     failRow: 0,
+    held: [],
+    waiting: [],
+    removed: [],
+    sourceRecords: (ids) =>
+      Promise.resolve(api.held.filter((r) => ids.includes(r.record_id))),
+    waitingRecords: () => Promise.resolve(api.waiting),
+    removeDecision: (itemId) => {
+      api.removed.push(itemId);
+      return Promise.resolve();
+    },
+    uploadList: () => Promise.resolve([]),
+    rowsOf: () => Promise.resolve([]),
     search: () => Promise.resolve([]),
     facts: () => Promise.resolve([]),
     reviewItems: () => Promise.resolve([]),

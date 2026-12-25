@@ -8,6 +8,8 @@ services:
       enabled: true
     allowedRedirectUris:
       - http://localhost:5173
+      - http://127.0.0.1:5173
+      - https://vivid-isle-5d966b9134-canadacentral.webapp.fabricapps.net
   staticHosting:
     enabled: true
     folder: dist
@@ -19,15 +21,19 @@ services:
     buildCommand: npm run build
     auth:
       type: application
+  data:
+    enabled: false
+  storage:
+    enabled: false
 connectors:
   - name: serving
     type: fabric-sqldatabase
     config:
-      # From the URL of the appserving database: .../groups/<workspaceId>/...<itemId>
-      workspaceId: "00000000-0000-0000-0000-000000000000"
-      itemId: "00000000-0000-0000-0000-000000000000"
+      workspaceId: 31fce7d9-cb94-44e1-8243-f747c7115471
+      itemId: 6c4a82e7-2e49-456f-aa77-ec118d757e56
     auth:
       type: delegated
     operations:
       - name: read
       - name: create
+      - name: delete

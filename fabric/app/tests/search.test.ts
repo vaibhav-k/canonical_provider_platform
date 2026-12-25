@@ -16,7 +16,7 @@ describe('buildFilter', () => {
 
   it('matches part of a name, specialty or city, and the start of a ZIP', () => {
     expect(
-      buildFilter({ name: 'Lee', specialty: 'cardio', city: 'Austin', state: '', zip: '787' }),
+      buildFilter({ name: 'Lee', specialty: 'cardio', city: 'Austin', npi: '', state: '', zip: '787' }),
     ).toEqual({
       name: { contains: 'Lee' },
       specialty: { contains: 'cardio' },

@@ -376,3 +376,38 @@ def test_a_job_id_that_is_not_a_guid_never_becomes_a_folder(
         appjob.run_next_job(connection, root, today=TODAY)
 
     assert _status(connection, "../data") == "failed"
+
+
+@pytest.mark.parametrize("decision", ["new_provider", "match"])
+def test_removing_an_applied_decision_puts_the_record_back_in_review(
+    connection: sqlite3.Connection, root: Path, decision: str
+) -> None:
+    first = _seed(connection, root)
+    item = first.exceptions["record_id"].tolist()[0]
+    chosen = ""
+    if decision == "match":
+        matches = {r["record_id"]: r for r in as_dicts(first.matches)[1]}
+        chosen = matches[item]["candidates"].split(";")[0]
+    before = connection.execute(
+        "SELECT * FROM app.provider_site ORDER BY provider_id, location_id"
+    ).fetchall()
+    connection.execute(
+        "INSERT INTO app.decision (item_id, decision, chosen_id, reviewer) "
+        "VALUES (?, ?, ?, ?)",
+        (item, decision, chosen, "asha"),
+    )
+    _queue(connection)
+    appjob.run_next_job(connection, root, today=TODAY)
+    waiting = "SELECT COUNT(*) FROM app.review_item WHERE item_id = ?"
+    assert _one(connection, waiting, item) == 0
+
+    connection.execute("DELETE FROM app.decision WHERE item_id = ?", (item,))
+    again = _queue(connection)
+    appjob.run_next_job(connection, root, today=TODAY)
+
+    assert _status(connection, again) == "done"
+    assert _one(connection, waiting, item) == 1
+    after = connection.execute(
+        "SELECT * FROM app.provider_site ORDER BY provider_id, location_id"
+    ).fetchall()
+    assert after == before

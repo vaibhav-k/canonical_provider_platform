@@ -25,6 +25,7 @@ _TABLES: dict[str, list[str]] = {
     "fact": ["provider_id", "fact_no", "site", *DETAIL_COLUMNS],
     "review_item": [
         "item_id",
+        "npi",
         "name",
         "address",
         "city",
@@ -34,6 +35,15 @@ _TABLES: dict[str, list[str]] = {
         "source_system",
         "reason",
         "candidates",
+    ],
+    "source_record": [
+        "record_id",
+        "name",
+        "address",
+        "city",
+        "state",
+        "source_system",
+        "source_date",
     ],
 }
 
@@ -92,8 +102,36 @@ def _candidate(provider: Row) -> dict[str, object]:
             for c in ("practice_address", "city", "state", "zip")
             if provider.get(c, "")
         ),
+        "phone": provider.get("phone", ""),
+        "specialty": provider.get("specialty", ""),
         "deactivated": provider.get("status") == "deactivated",
     }
+
+
+def _name(record: Row) -> str:
+    """A record's name, from the parts it has."""
+    parts = ("first_name", "middle_name", "last_name", "suffix")
+    return " ".join(record[c] for c in parts if record[c])
+
+
+def _source_records(run: Run) -> list[Row]:
+    """Every record held, so an upload can say which ones it would replace."""
+    kept = ("record_id", "address", "city", "state", "source_system", "source_date")
+    return [
+        {c: record[c] for c in kept} | {"name": _name(record)}
+        for record in as_dicts(run.inputs.records)[1]
+    ]
+
+
+def _evidence(match: Row, npi: str) -> dict[str, object]:
+    """What the rules and the model made of one candidate."""
+    scores = dict(p.split(":") for p in match["candidate_scores"].split(";") if p)
+    evidence: dict[str, object] = {}
+    if npi in scores:
+        evidence["score"] = float(scores[npi])
+    if npi == match["leaning"]:
+        evidence["ai"] = match["confidence"]
+    return evidence
 
 
 def _review_items(run: Run, registry: pd.DataFrame) -> list[Row]:
@@ -104,11 +142,13 @@ def _review_items(run: Run, registry: pd.DataFrame) -> list[Row]:
     rows: list[Row] = []
     for waiting in as_dicts(run.exceptions)[1]:
         record = records[waiting["record_id"]]
-        numbers = matches[waiting["record_id"]]["candidates"].split(";")
+        match = matches[waiting["record_id"]]
+        numbers = match["candidates"].split(";")
         rows.append(
             {
                 c: record[c]
                 for c in (
+                    "npi",
                     "address",
                     "city",
                     "state",
@@ -119,14 +159,14 @@ def _review_items(run: Run, registry: pd.DataFrame) -> list[Row]:
             }
             | {
                 "item_id": record["record_id"],
-                "name": " ".join(
-                    record[c]
-                    for c in ("first_name", "middle_name", "last_name", "suffix")
-                    if record[c]
-                ),
+                "name": _name(record),
                 "reason": waiting["reason"],
                 "candidates": json.dumps(
-                    [_candidate(known[n]) for n in numbers if n in known]
+                    [
+                        _candidate(known[n]) | _evidence(match, n)
+                        for n in numbers
+                        if n in known
+                    ]
                 ),
             }
         )
@@ -135,7 +175,7 @@ def _review_items(run: Run, registry: pd.DataFrame) -> list[Row]:
 
 def serving_tables(run: Run, registry: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """
-    The app's three tables.
+    The app's four tables.
 
     Args:
         run: The run to show.
@@ -145,6 +185,7 @@ def serving_tables(run: Run, registry: pd.DataFrame) -> dict[str, pd.DataFrame]:
         "provider_site": active_sites(run),
         "fact": _facts(run),
         "review_item": _review_items(run, registry),
+        "source_record": _source_records(run),
     }
     return {
         name: rows_to_frame(columns, rows[name]) for name, columns in _TABLES.items()

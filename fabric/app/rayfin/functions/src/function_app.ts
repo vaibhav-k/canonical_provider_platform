@@ -5,8 +5,8 @@ import {
 } from '@microsoft/fabric-user-data-functions';
 
 // Not secrets: the IDs in the URL of notebook 05_app_job. Fill in before deploying.
-const WORKSPACE_ID = '00000000-0000-0000-0000-000000000000';
-const NOTEBOOK_ID = '00000000-0000-0000-0000-000000000000';
+const WORKSPACE_ID = '31fce7d9-cb94-44e1-8243-f747c7115471';
+const NOTEBOOK_ID = 'e3fa60f9-8fe3-439a-9636-aca6d0a18dc7';
 
 const udf = new UserDataFunctions();
 

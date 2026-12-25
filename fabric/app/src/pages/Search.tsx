@@ -1,11 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { errorText } from '../lib/review';
-import { buildFilter, emptySearch, type SearchForm } from '../lib/search';
+import { buildFilter, emptySearch, oneEach, type SearchForm } from '../lib/search';
 import type { Api, Fact, Site } from '../services/api';
+
+// Providers listed at once.
+const LISTED = 50;
 
 const FIELDS: [keyof SearchForm, string][] = [
   ['name', 'Name'],
+  ['npi', 'NPI'],
   ['specialty', 'Specialty'],
   ['city', 'City'],
   ['state', 'State'],
@@ -35,23 +39,26 @@ function Detail({ api, site }: { api: Api; site: Site }) {
               <tr>
                 <th>Field</th>
                 <th>Value</th>
-                <th>Site</th>
                 <th>Source</th>
-                <th>Date</th>
                 <th>Confidence</th>
-                <th>Band</th>
               </tr>
             </thead>
             <tbody>
               {facts.map((f) => (
                 <tr key={f.fact_no}>
                   <td>{f.field}</td>
-                  <td>{f.value}</td>
-                  <td>{f.site}</td>
-                  <td>{f.source_system}</td>
-                  <td>{f.source_date}</td>
-                  <td>{f.confidence}</td>
-                  <td>{f.band}</td>
+                  <td>
+                    {f.value}
+                    {f.site && <small>{f.site}</small>}
+                  </td>
+                  <td>
+                    {f.source_system}
+                    <small>{f.source_date}</small>
+                  </td>
+                  <td>
+                    {f.confidence}
+                    <small>{f.band}</small>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -67,6 +74,8 @@ export function Search({ api }: { api: Api }) {
   const [sites, setSites] = useState<Site[]>();
   const [chosen, setChosen] = useState<Site>();
   const [problem, setProblem] = useState('');
+
+  const found = oneEach(sites ?? []);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -92,42 +101,52 @@ export function Search({ api }: { api: Api }) {
         <button type="submit">Search</button>
       </form>
       {problem && <p className="problem">{problem}</p>}
-      {sites && (
-        <>
-          <p>
-            {sites.length === 50 ? 'First 50 matches.' : `Matches: ${sites.length}`}
-          </p>
-          <div className="scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>NPI</th>
-                  <th>Specialty</th>
-                  <th>Address</th>
-                  <th>Phone</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sites.map((s) => (
-                  <tr key={`${s.provider_id}/${s.location_id}`}>
-                    <td>
-                      <button type="button" className="link" onClick={() => setChosen(s)}>
-                        {s.name}
-                      </button>
-                    </td>
-                    <td>{s.npi}</td>
-                    <td>{s.specialty}</td>
-                    <td>{`${s.address}, ${s.city}, ${s.state} ${s.zip}`}</td>
-                    <td>{s.phone}</td>
+      <div className={chosen ? 'results open' : 'results'}>
+        {sites && (
+          <div>
+            <p>
+              {found.length > LISTED || sites.length === 500
+                ? `First ${Math.min(found.length, LISTED)} providers. Narrow the search for others.`
+                : `Providers: ${found.length}`}
+            </p>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>NPI</th>
+                    <th>Specialty</th>
+                    <th>Address</th>
+                    <th>Phone</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {found.slice(0, LISTED).map(({ site: s, more }) => (
+                    <tr
+                      key={s.provider_id}
+                      className={s.provider_id === chosen?.provider_id ? 'chosen' : undefined}
+                    >
+                      <td>
+                        <button type="button" className="link" onClick={() => setChosen(s)}>
+                          {s.name}
+                        </button>
+                      </td>
+                      <td>{s.npi}</td>
+                      <td>{s.specialty}</td>
+                      <td>
+                        {`${s.address}, ${s.city}, ${s.state} ${s.zip}`}
+                        {more > 0 && <small>+{more} more</small>}
+                      </td>
+                      <td>{s.phone}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </>
-      )}
-      {chosen && <Detail key={chosen.provider_id} api={api} site={chosen} />}
+        )}
+        {chosen && <Detail key={chosen.provider_id} api={api} site={chosen} />}
+      </div>
     </>
   );
 }

@@ -1,0 +1,6 @@
+record_id,source_system,quality_tier,npi,first_name,middle_name,last_name,suffix,credential,specialty,address,suite,city,state,zip,phone,source_date,hours,accepting_new_patients
+DEMO-BAD-1,demo_upload,B,12345,Zelda,,Invalid,,MD,Family Medicine,100 Example Way,,Austin,TX,78701,512-555-0100,2026-12-20,Mon-Fri 08:00-17:00,Y
+DEMO-BAD-2,demo_upload,B,,Zelda,,Invalid,,MD,Family Medicine,100 Example Way,,Austin,TX,7870,512-555-0100,2026-12-20,Mon-Fri 08:00-17:00,Y
+DEMO-BAD-3,demo_upload,B,,Zelda,,Invalid,,MD,Family Medicine,100 Example Way,,Austin,Texas,78701,512-555-0100,2026-12-20,Mon-Fri 08:00-17:00,Y
+DEMO-BAD-4,demo_upload,B,,Zelda,,Invalid,,MD,Family Medicine,100 Example Way,,Austin,TX,78701,512-555-0100,2030-01-01,Mon-Fri 08:00-17:00,Y
+DEMO-BAD-5,demo_upload,B,,Zelda,,,,MD,Family Medicine,100 Example Way,,Austin,TX,78701,512-555-0100,2026-12-20,Mon-Fri 08:00-17:00,Y

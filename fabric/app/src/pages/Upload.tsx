@@ -1,11 +1,13 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
 
-import { queueRefresh, sendUpload } from '../lib/jobs';
+import { STARTED, queueRefresh, sendUpload } from '../lib/jobs';
 import { RECORD_COLUMNS, parseRecords, template, type Parsed } from '../lib/records';
+import { findReplaced, type Replaced } from '../lib/replaced';
 import { errorText } from '../lib/review';
-import type { Api, Job, UploadRow } from '../services/api';
+import type { Api, HeldRecord, Job, UploadRow } from '../services/api';
 
 const PREVIEW = 20;
+const NONE: NonNullable<Parsed['rows']> = [];
 const templateUrl = `data:text/csv;charset=utf-8,${encodeURIComponent(template)}`;
 
 /** What became of the last upload, once a run has taken it. */
@@ -39,6 +41,47 @@ function Outcome({ api, uploadId, job }: { api: Api; uploadId: string; job?: Job
   );
 }
 
+/** Each record the file would replace, as held now and as the file has it. */
+function Replacing({ replaced }: { replaced: Replaced[] }) {
+  const line = (r: HeldRecord) =>
+    [r.name, r.address, r.city, r.state, r.source_system, r.source_date]
+      .filter(Boolean)
+      .join(' · ');
+  return (
+    <>
+      <p className="problem">
+        {replaced.length === 1
+          ? '1 row reuses a record ID and will replace that record.'
+          : `${replaced.length} rows reuse a record ID and will replace those records.`}
+      </p>
+      <div className="scroll">
+        <table className="choices">
+          <thead>
+            <tr>
+              <th>Record ID</th>
+              <th>Now</th>
+              <th>Will become</th>
+            </tr>
+          </thead>
+          <tbody>
+            {replaced.slice(0, PREVIEW).map(({ record_id, now, waiting, next }) => (
+              <tr key={record_id}>
+                <td>{record_id}</td>
+                <td>
+                  {line(now)}
+                  {waiting ? ' (uploaded, not yet run)' : ''}
+                </td>
+                <td>{line(next)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {replaced.length > PREVIEW && <p>Shown: {PREVIEW} of {replaced.length}.</p>}
+    </>
+  );
+}
+
 export function Upload({
   api,
   job,
@@ -46,7 +89,7 @@ export function Upload({
 }: {
   api: Api;
   job?: Job;
-  onQueued: () => void;
+  onQueued: (missed: boolean) => void;
 }) {
   const [name, setName] = useState('');
   const [parsed, setParsed] = useState<Parsed>();
@@ -55,6 +98,28 @@ export function Upload({
   const [uploadId, setUploadId] = useState('');
   const [message, setMessage] = useState('');
   const [problem, setProblem] = useState('');
+  // Undefined until the file has been checked against the records held.
+  const [replaced, setReplaced] = useState<Replaced[]>();
+  const [agreed, setAgreed] = useState(false);
+
+  useEffect(() => {
+    setReplaced(undefined);
+    setAgreed(false);
+    if (!parsed?.rows?.length) return;
+    // A later file must not be overwritten by the answer for an earlier one.
+    let current = true;
+    findReplaced(api, parsed.rows).then(
+      (found) => {
+        if (current) setReplaced(found);
+      },
+      (error: unknown) => {
+        if (current) setProblem(`The file could not be checked: ${errorText(error)}`);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [api, parsed]);
 
   const choose = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -66,19 +131,25 @@ export function Upload({
     setParsed(file ? parseRecords(await file.text()) : undefined);
   };
 
-  const rows = parsed?.rows ?? [];
+  const rows = parsed?.rows ?? NONE;
+  const ready = replaced !== undefined && (!replaced.length || agreed);
 
   const send = async () => {
     setBusy(true);
     setProblem('');
+    // True once rows are saved and until a run has been started for them.
+    let missed = false;
     try {
       setUploadId(await sendUpload(api, name, rows, setSent));
-      setMessage(await queueRefresh(api));
+      missed = true;
+      const said = await queueRefresh(api);
+      setMessage(said);
+      missed = said !== STARTED;
     } catch (error) {
       setProblem(errorText(error));
     }
     setParsed(undefined);
-    onQueued();
+    onQueued(missed);
     setBusy(false);
   };
 
@@ -120,7 +191,22 @@ export function Upload({
               </tbody>
             </table>
           </div>
-          <button type="button" disabled={busy} onClick={() => void send()}>
+          {!replaced && !problem && <p>Checking for records already held…</p>}
+          {replaced && replaced.length > 0 && (
+            <>
+              <Replacing replaced={replaced} />
+              <label className="option">
+                <input
+                  type="checkbox"
+                  checked={agreed}
+                  disabled={busy}
+                  onChange={(e) => setAgreed(e.target.checked)}
+                />
+                Replace these records
+              </label>
+            </>
+          )}
+          <button type="button" disabled={busy || !ready} onClick={() => void send()}>
             {busy ? `Sending row ${sent} of ${rows.length}…` : 'Upload and run'}
           </button>
         </>

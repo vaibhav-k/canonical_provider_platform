@@ -1,0 +1,4 @@
+record_id,source_system,quality_tier,npi,first_name,middle_name,last_name,suffix,credential,specialty,address,suite,city,state,zip,phone,source_date,hours,accepting_new_patients
+DEMO-0001,demo_upload,B,,Zelda,,Quillfeather,,MD,Family Medicine,100 Example Way,,Austin,TX,78701,512-555-0100,2026-12-20,Mon-Fri 08:00-17:00,Y
+DEMO-0002,demo_upload,B,1255837589,Abigail,,Johnson,,CRNA,"Nurse Anesthetist, Certified Registered",3705 Medical Pkwy Ste 570,,Austin,TX,78705,512-555-0199,2026-12-20,Mon-Fri 08:00-17:00,Y
+DEMO-0003,demo_upload,B,,Brandie,,Layrisson,,,"Social Worker, Clinical",200 Sample Street,,Austin,TX,78702,225-683-5292,2026-12-20,Mon-Fri 08:00-17:00,Y

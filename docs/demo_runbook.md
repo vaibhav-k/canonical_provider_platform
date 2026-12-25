@@ -11,11 +11,11 @@ Synthetic records and public NPPES only. No Perspecta data.
 | Environment | `npifinder-env` | holds the wheel you upload |
 | Tables | `bronze`, `silver`, `app_silver` | written by notebooks 01, 03 and 05 |
 | SQL database | `appserving` | created; used by the web app |
-| Web app | `fabric/app` | built, not deployed yet |
+| Web app | `fabric/app` | deployed |
 
 Not built yet: the ingest and refresh pipelines, the Gold warehouse and dbt models,
-the Power BI report and the qa and prod workspaces. Until the web app is deployed,
-search and review run in notebook 04. The app is covered in
+the Power BI report and the qa and prod workspaces. Search and review run in the web
+app or in notebook 04. The app is covered in
 [fabric/README.md](../fabric/README.md).
 
 ## 1. Make the data (laptop, once)
@@ -38,7 +38,7 @@ on, matching 29,811 records took about 3 minutes and 91 model calls.
    folder into it and rename it to `data`, so that `Files/demo/data/records.csv`
    exists.
 2. Build the wheel (`python -m pip install build`, then `python -m build --wheel`).
-   In `npifinder-env`, add `dist\npi_finder-0.7.2-py3-none-any.whl` as a custom
+   In `npifinder-env`, add `dist\npi_finder-0.7.4-py3-none-any.whl` as a custom
    library, **Save**, then **Publish** > **Publish all**. Publishing takes several
    minutes. To replace a wheel, give the new one a higher version number, because
    a file with the same name may not count as a change.

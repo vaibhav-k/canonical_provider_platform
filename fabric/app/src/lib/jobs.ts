@@ -1,6 +1,42 @@
-import type { Api, NewDecision } from '../services/api';
+import type { Api, Job, NewDecision } from '../services/api';
 import type { UploadRecord } from './records';
 import { errorText } from './review';
+
+export const STARTED = 'Run started.';
+
+/** How long a queued run may take to start before it is offered again. */
+export const LONG_WAIT = 5 * 60_000;
+
+/**
+ * The decisions no run has applied yet. A run that applies one takes its record off
+ * the review list; a refused one carries the reason instead.
+ */
+export function unapplied(
+  decisions: { item_id: string; error?: string | null }[],
+  items: { item_id: string }[],
+): Set<string> {
+  const listed = new Set(items.map((i) => i.item_id));
+  return new Set(
+    decisions.filter((d) => !d.error && listed.has(d.item_id)).map((d) => d.item_id),
+  );
+}
+
+/**
+ * Whether to offer "Run now": only when a run failed, never started, or missed a
+ * change. `leftOver` says a change was saved that no run was started for; `pending`,
+ * that the database holds a decision no run has applied.
+ */
+export function needsRun(
+  job: Job | undefined,
+  leftOver: boolean,
+  waited: number,
+  pending = false,
+): boolean {
+  if (!job || job.status === 'running') return false;
+  if (leftOver || job.status === 'failed') return true;
+  if (job.status === 'queued') return waited >= LONG_WAIT;
+  return pending;
+}
 
 async function start(api: Api): Promise<string> {
   try {
@@ -10,7 +46,7 @@ async function start(api: Api): Promise<string> {
       `Saved and queued, but the notebook did not start: ${errorText(error)}`,
     );
   }
-  return 'Run started.';
+  return STARTED;
 }
 
 /** Ask for a run that takes in everything saved so far; say what happened. */
@@ -61,6 +97,12 @@ export async function applyDecisions(
     }
   }
   return { saved, problems, message };
+}
+
+/** Delete a decision, then ask for a run so the record returns to review. */
+export async function undoDecision(api: Api, itemId: string): Promise<string> {
+  await api.removeDecision(itemId);
+  return queueRefresh(api);
 }
 
 /**
