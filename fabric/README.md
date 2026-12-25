@@ -17,7 +17,7 @@ web app was deployed on 25 December 2026.
 ## Set up the data side
 
 1. Build the wheel (`python -m pip install build`, then `python -m build --wheel`), add
-   `npi_finder-0.7.4` to the environment `npifinder-env` in place of the older wheel,
+   `npi_finder-0.7.5` to the environment `npifinder-env` in place of the older wheel,
    then **Save** and **Publish** > **Publish all**.
 2. Make the app's data on the laptop, then upload the folder to
    `Files/app/data` in lakehouse `demo`:
@@ -61,6 +61,15 @@ when it was too doubtful to accept. The database does not change.
 2. Queue a `'refresh'` run and run notebook `05_app_job` with the Azure OpenAI values
    filled in. Items from an earlier run show no scores until then.
 3. Redeploy the app.
+
+## Upgrade to 0.7.5
+
+A decision that was undone and then made again left the location marked historical,
+so search did not show it. The database and the app do not change.
+
+1. Build the 0.7.5 wheel and publish it to `npifinder-env` (step 1 above).
+2. For a provider already stuck this way, open the app, **Undo** the decision, wait
+   for the run to finish, then make the decision again.
 
 ## Deploy the web app
 

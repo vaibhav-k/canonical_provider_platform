@@ -372,3 +372,21 @@ def test_a_changed_nppes_name_reaches_an_incremental_run() -> None:
 
     assert "Lopez-Diaz" in set(second.canonical.provider["last_name"])
     _same_tables(second, whole)
+
+
+def test_a_decision_undone_and_made_again_brings_the_provider_back_active() -> None:
+    decisions = _decisions(("B1", "match", "new_provider", ""))
+    decided = apply_decisions(_full(), decisions)
+    undone = apply_decisions(decided, _decisions())
+
+    again = apply_decisions(undone, decisions)
+
+    own = provider_id("B1")
+    for table in ("provider_at_location", "specialty", "lineage"):
+        column = "entity_id" if table == "lineage" else "provider_id"
+        bands = {
+            r["band"]
+            for r in as_dicts(getattr(again.canonical, table))[1]
+            if r[column].startswith(own)
+        }
+        assert bands == {"active"}, table

@@ -422,11 +422,14 @@ def _compare(
     Set this run against the last one.
 
     Returns the superseded values, kept as historical, and the history of changes. A
-    value that was historical and comes back no newer than before stays historical.
+    value that was historical and comes back no newer than before stays historical,
+    unless the whole provider or site had gone: then nothing replaced the value, as
+    when a reviewer's decision is undone and made again.
     """
     before: dict[tuple[str, str], list[Row]] = defaultdict(list)
     for row in previous:
         before[(row["entity_id"], row["field"])].append(row)
+    held = {r["entity_id"] for r in previous if r["band"] != _HISTORICAL}
     kept: list[Row] = []
     changes = [
         _history_row(entity, "new", "", "")
@@ -443,6 +446,7 @@ def _compare(
                     changes.append(_change(key[0], old, current))
             elif (
                 old["band"] == _HISTORICAL
+                and key[0] in held
                 and current["source_date"] <= old["source_date"]
             ):
                 current["band"] = _HISTORICAL
