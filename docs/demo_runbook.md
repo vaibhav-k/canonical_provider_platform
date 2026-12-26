@@ -30,8 +30,8 @@ npifinder-canonical slice --registry data\nppes.csv --out data\slice --providers
 
 Start with 1,000 providers (about 30,000 records). On a two-core test machine a run
 of that size took about 2 minutes without Azure OpenAI. In Fabric with Azure OpenAI
-on, matching 29,811 records took about 3 and a half minutes and 81 model calls
-(version 0.7.7, December 26, 2026).
+on, matching 29,811 records took about 3 minutes and 81 model calls
+(version 0.7.8, December 27, 2026).
 
 ## 2. Load Fabric (once)
 
@@ -39,7 +39,7 @@ on, matching 29,811 records took about 3 and a half minutes and 81 model calls
    folder into it and rename it to `data`, so that `Files/demo/data/records.csv`
    exists.
 2. Build the wheel (`python -m pip install build`, then `python -m build --wheel`).
-   In `npifinder-env`, add `dist\npi_finder-0.7.7-py3-none-any.whl` as a custom
+   In `npifinder-env`, add `dist\npi_finder-0.7.8-py3-none-any.whl` as a custom
    library, **Save**, then **Publish** > **Publish all**. Publishing takes several
    minutes. To replace a wheel, give the new one a higher version number, because
    a file with the same name may not count as a change.
