@@ -1,5 +1,10 @@
 # Spark Matching Implementation Plan
 
+> **Status, December 27, 2026: not carried out.** There is no Spark matching in the
+> code, and `docs/scale_results.md` was not written. Run time was reduced instead by
+> narrowing the registry search (see "Speed" in the project README). Run time at about
+> 250 million records is still not measured.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Run matching and survivorship in parallel on Fabric Spark, give the same

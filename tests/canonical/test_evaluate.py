@@ -20,6 +20,7 @@ from npifinder.canonical.evaluate import (
     reconcile,
     report,
     tune_bands,
+    wrong_npis,
 )
 from npifinder.canonical.ids import location_id, provider_id
 from npifinder.canonical.pipeline import Run, run_full
@@ -292,3 +293,18 @@ def test_the_accuracy_gate_accepts_a_few_lost_sites_for_far_fewer_false_ones() -
 )
 def test_the_accuracy_gate_fails_on_any_one_shortfall(name: str, value: float) -> None:
     assert not accuracy_gate(_OURS | {name: value}, _SIMPLE)
+
+
+def test_records_given_another_providers_npi_are_counted() -> None:
+    given = [("R1", "match", "1"), ("R2", "match", "9"), ("R3", "valid_npi", "9")]
+    matches = [{"record_id": i, "outcome": o, "npi": n} for i, o, n in given]
+    matches.append({"record_id": "R4", "outcome": "needs_review", "npi": ""})
+    key = [_key(f"R{i}", "Pa", "missing") | {"true_npi": "1"} for i in range(1, 5)]
+
+    found = wrong_npis(
+        rows_to_frame(["record_id", "outcome", "npi"], matches),
+        rows_to_frame(list(ANSWER_KEY_COLUMNS), key),
+    )
+
+    assert found == 1
+    assert "wrong_npi" in report(_run(), _slice())

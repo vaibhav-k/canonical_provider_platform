@@ -182,7 +182,7 @@
     }
     if (sims.specialty !== null && sims.specialty <= 0) { out.rule = 'specialty-differs'; return out; }
     let kind = null, explained = null;
-    if (placeConflicts(sims) && nameAgrees(sims)) { kind = 'moved'; explained = mean(sims, NAME_FIELDS); }
+    if (sims.first !== null && placeConflicts(sims) && nameAgrees(sims)) { kind = 'moved'; explained = mean(sims, NAME_FIELDS); }
     else if (nameConflicts(sims) && placeAgrees(sims)) {
       kind = 'renamed';
       explained = mean(sims, [...NAME_FIELDS, ...LOCATION_FIELDS].filter((f) => f !== 'last'));

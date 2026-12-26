@@ -234,6 +234,15 @@ def merge_errors(
     return _share(wrong, merged), _share(missed, len(hidden))
 
 
+def wrong_npis(matches: pd.DataFrame, answer_key: pd.DataFrame) -> int:
+    """Records that the matching gave another provider's NPI."""
+    true = {r["record_id"]: r["true_npi"] for r in as_dicts(answer_key)[1]}
+    return sum(
+        r["outcome"] == "match" and r["npi"] != true.get(r["record_id"], r["npi"])
+        for r in as_dicts(matches)[1]
+    )
+
+
 def reconcile(records: pd.DataFrame, run: Run) -> pd.DataFrame:
     """Every record that is in no provider, with the reason."""
     held = {r["record_id"] for r in as_dicts(run.canonical.bridge_record_provider)[1]}
@@ -373,6 +382,7 @@ def report(run: Run, inputs: Slice) -> dict[str, object]:
         "baseline_accuracy": simple,
         "wrong_merge": wrong,
         "missed_match": missed,
+        "wrong_npi": wrong_npis(run.matches, inputs.answer_key),
         "review_share": _share(int(run.summary["needs_review"]), records),
         "llm_calls_per_million": round(run.summary["llm_calls"] * 1e6 / records),
         "run_seconds": run.summary["run_seconds"],

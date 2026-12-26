@@ -17,7 +17,7 @@ web app was deployed on 25 December 2026.
 ## Set up the data side
 
 1. Build the wheel (`python -m pip install build`, then `python -m build --wheel`), add
-   `npi_finder-0.7.6` to the environment `npifinder-env` in place of the older wheel,
+   `npi_finder-0.7.7` to the environment `npifinder-env` in place of the older wheel,
    then **Save** and **Publish** > **Publish all**.
 2. Make the app's data on the laptop, then upload the folder to
    `Files/app/data` in lakehouse `demo`:
@@ -40,6 +40,12 @@ web app was deployed on 25 December 2026.
 
 6. Run the notebook. Then `SELECT status, message FROM app.job;` should show `done`.
 
+## Upgrades
+
+For a setup made with an older version. A new setup needs none of these. In every
+step below, "the current wheel" is `npi_finder-0.7.7`; older wheels cannot be built
+from this code.
+
 ## Upgrade to 0.7.3
 
 In this order, so that the app never reads a table that is not there or still empty:
@@ -57,7 +63,7 @@ In this order, so that the app never reads a table that is not there or still em
 The review screen now shows each candidate's rules score and the model's pick, even
 when it was too doubtful to accept. The database does not change.
 
-1. Build the 0.7.4 wheel and publish it to `npifinder-env` (step 1 above).
+1. Build the current wheel and publish it to `npifinder-env` (step 1 above).
 2. Queue a `'refresh'` run and run notebook `05_app_job` with the Azure OpenAI values
    filled in. Items from an earlier run show no scores until then.
 3. Redeploy the app.
@@ -67,7 +73,7 @@ when it was too doubtful to accept. The database does not change.
 A decision that was undone and then made again left the location marked historical,
 so search did not show it. The database and the app do not change.
 
-1. Build the 0.7.5 wheel and publish it to `npifinder-env` (step 1 above).
+1. Build the current wheel and publish it to `npifinder-env` (step 1 above).
 2. For a provider already stuck this way, open the app, **Undo** the decision, wait
    for the run to finish, then make the decision again.
 
@@ -77,10 +83,23 @@ Before replacing a record, the upload screen now shows every value that would ch
 not only name, address and date. In this order:
 
 1. In a query on the `appserving` SQL database, run `fabric/sql/upgrade_0_7_6.sql` once.
-2. Build the 0.7.6 wheel and publish it to `npifinder-env` (step 1 above).
+2. Build the current wheel and publish it to `npifinder-env` (step 1 above).
 3. Queue a `'refresh'` run and run notebook `05_app_job`. Until then the screen
    compares only the values it did before.
 4. Redeploy the app.
+
+## Upgrade to 0.7.7
+
+Matching changed; the tables and the app did not. Build the current wheel, publish it
+to `npifinder-env` in place of the older one, and run notebooks 02 and 03 again, or upload a
+file in the app.
+
+- A surname with no first name or initial is no longer read as a moved provider, and
+  is not matched by the rules to a different surname.
+- Two NPPES entries with the same name, street and phone that tie take the NPI the
+  provider's other records carry; otherwise a person decides.
+- `evaluation.json` has a new figure, `wrong_npi`: records given another provider's
+  NPI.
 
 ## Deploy the web app
 

@@ -1,5 +1,9 @@
 # Fabric Web App Implementation Plan
 
+> **Status, December 27, 2026: carried out.** The web app is deployed. The text below is
+> the plan as written; its checkboxes were never ticked. Current state and setup:
+> [fabric/README.md](../../../fabric/README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A web app hosted in Fabric where a user can search providers, decide review items and upload new source records, running the existing end-to-end pipeline on data held in Fabric.

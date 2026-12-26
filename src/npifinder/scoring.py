@@ -255,15 +255,17 @@ def _explained_change(
     """
     Score a pair as a moved provider or a changed name, if exactly one applies.
 
-    A move: the location clearly differs while the name agrees, so the score comes from
-    the name fields. A name change: the surname clearly differs while the first name
-    and the location agree, so the score comes from everything but the surname.
+    A move: the location clearly differs while the surname and a first name or initial
+    agree, so the score comes from the name fields. A name change: the surname clearly
+    differs while the first name and the location agree, so the score comes from
+    everything but the surname.
 
     Returns:
         The score for the fields that agree, or None if neither explanation fits (both
         groups differ, or both agree).
     """
-    if _place_conflicts(sims) and _name_agrees(sims):  # moved
+    named = sims["first"] is not None  # a surname alone is too little for a move
+    if named and _place_conflicts(sims) and _name_agrees(sims):  # moved
         return _mean(sims, NAME_FIELDS, weights)
     if _name_conflicts(sims) and _place_agrees(sims):  # changed name
         fields = [f for f in (*NAME_FIELDS, *LOCATION_FIELDS) if f != "last"]
@@ -290,10 +292,10 @@ def pair_score_plus(
       that agrees, capped at ``EXPLAINED_CHANGE_CAP``.
 
     The "explained change" rule applies only when exactly one group disagrees: either
-    the location (street and phone both clearly differ) while the name agrees, or the
-    surname while the first name and the location agree. If both groups differ, or the
-    specialties differ, there is no explanation and the plain score stands. The result
-    is never lower than the plain score.
+    the location (street and phone both clearly differ) while the surname and a first
+    name or initial agree, or the surname differs while the first name and the location
+    agree. If both groups differ, or the specialties differ, there is no explanation
+    and the plain score stands. The result is never lower than the plain score.
 
     Args:
         a, b: Normalised rows from ``normalize.prepare``.

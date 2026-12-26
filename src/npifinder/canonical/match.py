@@ -23,12 +23,16 @@ from ..matchers import (
     registry_reference,
 )
 from ..normalize import prepare
+from ..scoring import last_similarity, pair_score_plus
 from ..settings import AdjudicatorSettings
 from ..stress import as_dicts, rows_to_frame
 from .ids import assign_ids, cluster_unmatched
 from .npicheck import npi_status
 
 Row = dict[str, str]
+
+# Below this surname similarity, two surnames are different names.
+_OTHER_SURNAME = 0.8
 
 MATCH_COLUMNS = (
     "record_id",
@@ -92,18 +96,22 @@ class _Matcher:
         settings: AdjudicatorSettings,
         threshold: float,
         min_margin: float,
+        carried: set[str],
     ) -> None:
         self.client = client
         self.settings = settings
         self.threshold = threshold
         self.min_margin = min_margin
+        self.carried = carried  # NPIs that records with a usable NPI hold
         self.deactivated = {
             row["npi"]
             for row in as_dicts(registry)[1]
             if row.get("status") == "deactivated"
         }
         self.elsewhere: dict[tuple[str, str, str], list[Row]] = {}
+        self.entries: dict[str, Row] = {}
         for row in prepare(registry_reference(registry)):
+            self.entries[row["npi"]] = row
             key = (row["first"], row["last"], row["phone"])
             self.elsewhere.setdefault(key, []).append(row)
 
@@ -116,6 +124,57 @@ class _Matcher:
             r["npi"]
             for r in self.elsewhere.get(key, [])
             if r["state"] != record["state"]
+        )
+
+    def _only_a_surname_that_differs(self, record: Row, npi: str) -> bool:
+        """True if the record has no first name and its surname is not the entry's."""
+        if record["first"] or npi not in self.entries:
+            return False
+        alike = last_similarity(record, self.entries[npi])
+        return alike is not None and alike < _OTHER_SURNAME
+
+    def _clear(self, record: Row, npi: str, score: float, margin: float) -> bool:
+        """True if the rules alone can give this record the NPI."""
+        if not npi or score < self.threshold or margin < self.min_margin:
+            return False
+        return not self._only_a_surname_that_differs(record, npi)
+
+    def _look_alikes(self, record: Row, options: list[tuple[str, Row]]) -> list[str]:
+        """
+        NPPES entries among the options that this record cannot tell apart.
+
+        They share name, street and phone, do not state different suffixes, and tie
+        for the best score against the record.
+        """
+        scores = {
+            npi: pair_score_plus(record, self.entries[npi])
+            for npi, _ in options
+            if npi in self.entries and npi not in self.deactivated
+        }
+        best = max(scores.values(), default=0.0)
+        if best < self.threshold:
+            return []
+        tied = [self.entries[npi] for npi, score in scores.items() if score == best]
+        same = {(e["first"], e["last"], e["street"], e["phone"]) for e in tied}
+        suffixes = {e["suffix"] for e in tied if e["suffix"]}
+        if len(tied) < 2 or len(same) > 1 or len(suffixes) > 1:
+            return []
+        return [e["npi"] for e in tied]
+
+    def _settle(self, alike: list[str]) -> Row:
+        """Take the one look-alike that other records carry, or ask a person."""
+        held = [npi for npi in alike if npi in self.carried]
+        if len(held) == 1:
+            return _row(
+                "match",
+                npi=held[0],
+                score=1.0,
+                reason="NPPES entries look alike; other records carry this NPI",
+                method="record-npi",
+            )
+        return _row(
+            "needs_review",
+            reason="NPPES entries look alike and the records do not settle which",
         )
 
     def outcome(self, record: Row, scored: _Scored) -> Row:
@@ -148,13 +207,12 @@ class _Matcher:
             for number, score_, _ in scored.candidates.get(record_id, [])
             if score_ >= self.settings.min_score
         )
-        if npi and score >= self.threshold and margin >= self.min_margin:
+        if self._clear(record, npi, score, margin):
             return _row("match", npi=npi, score=score, method="ensemble-vote")
         if options:
-            return self._adjudicate(record, options) | {
-                "candidates": listed,
-                "candidate_scores": scores,
-            }
+            alike = self._look_alikes(record, options)
+            row = self._settle(alike) if alike else self._adjudicate(record, options)
+            return row | {"candidates": listed, "candidate_scores": scores}
         away = self._across_states(record)
         if away:
             return _row(
@@ -258,7 +316,12 @@ def match_records(
     if not rest.empty:
         scored = _score(rest, registry, valid, partition_by_state=partition_by_state)
         matcher = _Matcher(
-            registry, client, settings or AdjudicatorSettings(), threshold, min_margin
+            registry,
+            client,
+            settings or AdjudicatorSettings(),
+            threshold,
+            min_margin,
+            {r["npi"].strip() for r in as_dicts(valid)[1]},
         )
         for record in sorted(prepare(rest), key=lambda r: r["record_id"]):
             rows[record["record_id"]] = matcher.outcome(record, scored)

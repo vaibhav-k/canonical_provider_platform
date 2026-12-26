@@ -53,13 +53,13 @@ Scores run from 0 to 1 (the ensemble's agreement bonus is capped at 1). A predic
 | `extract.py` | `standardize` and `build_extract_dataset`: read a real provider extract under its own column names and split it into a pool and a hidden-NPI test (see [Real source records](#real-source-records-extract)) |
 | `datacli.py` | The `npifinder-data` command (`build`, its `nppes` and `synth` steps, and `extract`; see [Real registry data](#real-registry-data-nppes)) |
 | `reference/` | `nucc_taxonomy_26_1.csv`, the taxonomy-code-to-specialty list for `--taxonomy-map` |
-| `scripts/` | `check.py` (every gate), `compare_fractions.py` (the same run at several registry sample sizes) and `density_study.py` (noise and records-per-provider sweep, and the repeated-error stress; see [docs/density_study.md](docs/density_study.md)) |
+| `scripts/` | `check.py` (every gate), `compare_fractions.py` (the same run at several registry sample sizes), `density_study.py` (noise and records-per-provider sweep, and the repeated-error stress; see [docs/density_study.md](docs/density_study.md)), `compare_rules.py` (a second made-up data set in `data/changes`, where values change on known dates, to compare "newest first" with "most sources first") |
 | `audit.py` | The audit trail of a run: one row per record (outcome, reason, run, registry fingerprint), a run summary, and `compare_runs` to flag drift against the previous run |
 | `review.py` | The review queue a person fills in, `apply_reviews` to check and apply it, the spot-check estimate of the wrong rate, and the labels file |
 | `reviewcli.py` | The `npifinder-review` command (`queue`, `apply`; see [Review and audit](#review-and-audit)) |
 | `demo.py` | The `npifinder-demo` command: a local server and page for the Azure OpenAI approaches (see [Local demo](#local-demo)) |
 | `cli.py` | The `npifinder` command |
-| `canonical/` | Source records to a provider directory: `match.py`, `ids.py`, `survivorship.py`, `pipeline.py`, `incremental.py`, `decisions.py`, `npicheck.py`, `evaluate.py`, `slice.py`, `dac.py`, `store.py`, `contracts.py`, the Fabric side (`lake.py`, `appjob.py`, `serving.py`) and the `npifinder-canonical` command (`cli.py`) |
+| `canonical/` | Source records to a provider directory: `match.py`, `ids.py`, `survivorship.py`, `pipeline.py`, `incremental.py`, `decisions.py`, `npicheck.py`, `evaluate.py`, `slice.py`, `changes.py`, `dac.py`, `store.py`, `contracts.py`, the Fabric side (`lake.py`, `appjob.py`, `serving.py`) and the `npifinder-canonical` command (`cli.py`) |
 | `fabric/` | The Fabric notebooks, the app database script (`sql/serving.sql`) and the web app (`app/`); see [fabric/README.md](fabric/README.md) |
 | `prompts/` | Editable copies of the chat model's system prompt |
 

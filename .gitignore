@@ -19,3 +19,4 @@ docs/*Speaker_Script.md
 data_compare/
 data*/
 decks/
+fabric/app/rayfin/functions/src/secrets.generated.ts

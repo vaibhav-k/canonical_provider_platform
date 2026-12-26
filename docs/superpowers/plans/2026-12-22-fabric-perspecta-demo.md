@@ -1,5 +1,12 @@
 # Fabric Perspecta Demo Implementation Plan
 
+> **Status, December 27, 2026: partly carried out.** Built: the `npifinder.canonical`
+> package, the lakehouse, notebooks, the SQL database and a web app for search, review
+> and upload. Not built: pipelines, the Gold warehouse and dbt models, the Power BI
+> report, and the qa and prod workspaces. The text below is the plan as written; its
+> checkboxes were never ticked. Current state:
+> [demo_runbook.md](../../demo_runbook.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A working Fabric demo of the SOW's source-to-search path, with search, review and update, on synthetic records over public NPPES providers.

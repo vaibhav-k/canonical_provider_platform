@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { errorText } from '../lib/review';
-import { buildFilter, emptySearch, oneEach, type SearchForm } from '../lib/search';
+import { buildFilter, emptySearch, oneEach, typed, type SearchForm } from '../lib/search';
 import type { Api, Fact, Site } from '../services/api';
 
 // Providers listed at once.
@@ -94,7 +94,8 @@ export function Search({ api }: { api: Api }) {
             {label}
             <input
               value={form[key]}
-              onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+              inputMode={key === 'npi' ? 'numeric' : undefined}
+              onChange={(e) => setForm({ ...form, [key]: typed(key, e.target.value) })}
             />
           </label>
         ))}

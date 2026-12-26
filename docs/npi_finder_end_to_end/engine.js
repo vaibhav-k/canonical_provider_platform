@@ -212,7 +212,7 @@
   }
   /* A move or a rename that would explain a low plain score, with the score it gives. */
   function explainChange(sims) {
-    if (placeConflicts(sims) && nameAgrees(sims)) return { kind: 'moved', explained: mean(sims, NAME_FIELDS) };
+    if (sims.first !== null && placeConflicts(sims) && nameAgrees(sims)) return { kind: 'moved', explained: mean(sims, NAME_FIELDS) };
     if (nameConflicts(sims) && placeAgrees(sims)) {
       const others = [...NAME_FIELDS, ...LOCATION_FIELDS].filter((f) => f !== 'last');
       return { kind: 'renamed', explained: mean(sims, others) };

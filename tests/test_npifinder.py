@@ -355,3 +355,14 @@ def test_a_name_change_is_explained_when_place_agrees() -> None:
     assert (
         pair_score_plus(before, both) < 0.85
     )  # name and place both changed: no explanation
+
+
+def test_a_surname_alone_does_not_explain_a_move() -> None:
+    """With no first name, a new street and phone is not read as a move."""
+    from npifinder.scoring import pair_score_plus
+
+    elsewhere = {"address": "900 Pine Rd", "zip": "99999", "phone": "(999) 555-0000"}
+    old = prepare(record())[0]
+    surname_only = prepare(record(first_name="", **elsewhere))[0]
+    assert pair_score_plus(surname_only, old) < 0.85
+    assert pair_score_plus(old, surname_only) < 0.85

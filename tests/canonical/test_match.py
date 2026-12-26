@@ -9,11 +9,12 @@ import pandas as pd
 import pytest
 from factories import JR_NPI, LOPEZ_NPI, VALID_NPI, registry
 
+from canonical.registries import npi
 from npifinder.canonical.ids import provider_id
 from npifinder.canonical.match import MATCH_COLUMNS, match_records
 from npifinder.llm import BudgetedClient, LLMError
 from npifinder.matchers import ReferenceMatcher
-from npifinder.stress import as_dicts
+from npifinder.stress import as_dicts, rows_to_frame
 
 
 class Fake:
@@ -270,3 +271,49 @@ def test_a_pick_too_doubtful_to_accept_is_kept_for_the_reviewer() -> None:
 
 def test_an_accepted_match_leans_nowhere() -> None:
     assert run([record("R1")])["R1"]["leaning"] == ""
+
+
+# A second NPPES entry with the same name, street and phone as Maria Lopez.
+TWIN_NPI = npi(500)
+
+
+def _with_twin() -> pd.DataFrame:
+    columns, rows = as_dicts(registry())
+    twin = next(r for r in rows if r["npi"] == LOPEZ_NPI) | {"npi": TWIN_NPI}
+    return rows_to_frame(columns, [*rows, twin])
+
+
+def _twin_run(*records: dict[str, str], client: Fake) -> dict[str, str]:
+    matches, _ = match_records(pd.DataFrame(records), _with_twin(), client=client)
+    return next(r for r in as_dicts(matches)[1] if r["record_id"] == "R1")
+
+
+@pytest.mark.parametrize("carried", [LOPEZ_NPI, TWIN_NPI])
+def test_look_alike_entries_take_the_npi_other_records_carry(carried: str) -> None:
+    client = Fake("1")
+
+    row = _twin_run(record("R1"), record("R2", npi=carried), client=client)
+
+    assert (row["outcome"], row["npi"], client.calls) == ("match", carried, 0)
+
+
+@pytest.mark.parametrize("carried", [(), (LOPEZ_NPI, TWIN_NPI)], ids=["none", "both"])
+def test_look_alike_entries_the_records_cannot_settle_go_to_a_person(
+    carried: tuple[str, ...],
+) -> None:
+    client = Fake("1")
+    others = [record(f"R{i}", npi=n) for i, n in enumerate(carried, start=2)]
+
+    row = _twin_run(record("R1"), *others, client=client)
+
+    assert (row["outcome"], row["npi"], client.calls) == ("needs_review", "", 0)
+    assert "look alike" in row["reason"]
+    assert set(row["candidates"].split(";")) == {LOPEZ_NPI, TWIN_NPI}
+
+
+def test_a_surname_alone_is_not_matched_to_a_different_surname() -> None:
+    """Street, phone and specialty alone would give this record Maria Lopez."""
+    row = run([record("R1", first_name="", last_name="Ortiz")])["R1"]
+
+    assert (row["outcome"], row["npi"]) == ("needs_review", "")
+    assert LOPEZ_NPI in row["candidates"].split(";")
