@@ -30,6 +30,8 @@ _HISTORICAL = "historical"
 # Independent feed groups after which a practice location counts as fully reported.
 # Not a share of all groups: that would retire every second site.
 _CORROBORATING_GROUPS = 3
+# Below this a location is listed, if at all, with nothing about it marked active.
+_CORROBORATED_SITE = 0.4
 
 COLUMNS: dict[str, list[str]] = {
     "provider": ["provider_id", "npi", *PROVIDER_FIELDS, "first_seen"],
@@ -65,7 +67,7 @@ class Bands:
     """Lowest confidence of an active and of an unconfirmed value."""
 
     active: float = 0.7
-    unconfirmed: float = 0.4
+    unconfirmed: float = 0.3
 
     def of(self, confidence: float) -> str:
         """The band of a confidence score."""
@@ -390,6 +392,10 @@ def _resolve_entity(
     if gone:
         for row in rows:
             row["band"] = _HISTORICAL
+    elif confidence is not None and confidence < _CORROBORATED_SITE:
+        for row in rows:
+            if row["band"] == "active":
+                row["band"] = "unconfirmed"
     return rows
 
 

@@ -232,6 +232,38 @@ def test_a_provider_known_from_one_source_keeps_its_address_active() -> None:
     assert _lineage(result, "address")[0]["band"] == "active"
 
 
+def test_a_second_site_one_recent_source_reports_is_still_listed() -> None:
+    main = [_record(f"R{i}", s) for i, s in enumerate("ABC")]
+    second = _record("S1", "X", address="4 Oak Street", city="Dallas", zip="75001")
+
+    result = _run([*main, second])
+
+    place = next(
+        r["entity_id"]
+        for r in _lineage(result, "address")
+        if r["value"] == "4 Oak Street"
+    )
+    rows = as_dicts(result.lineage)[1]
+    assert {r["band"] for r in rows if r["entity_id"] == place} == {"unconfirmed"}
+
+
+def test_a_site_that_three_newer_sources_leave_out_is_historical() -> None:
+    main = [_record(f"R{i}", s) for i, s in enumerate("ABC")]
+    second = _record(
+        "S1",
+        "X",
+        address="4 Oak Street",
+        city="Dallas",
+        zip="75001",
+        source_date="2026-01-05",
+    )
+
+    result = _run([*main, second])
+
+    bands = {r["value"]: r["band"] for r in _lineage(result, "address")}
+    assert bands["4 Oak Street"] == "historical"
+
+
 def test_a_value_no_longer_sent_is_kept_as_historical() -> None:
     before = _run([_record("R1", "A", address="1 Old Road", phone="512-555-1111")])
 

@@ -17,7 +17,7 @@ web app was deployed on 25 December 2026.
 ## Set up the data side
 
 1. Build the wheel (`python -m pip install build`, then `python -m build --wheel`), add
-   `npi_finder-0.7.7` to the environment `npifinder-env` in place of the older wheel,
+   `npi_finder-0.7.8` to the environment `npifinder-env` in place of the older wheel,
    then **Save** and **Publish** > **Publish all**.
 2. Make the app's data on the laptop, then upload the folder to
    `Files/app/data` in lakehouse `demo`:
@@ -43,7 +43,7 @@ web app was deployed on 25 December 2026.
 ## Upgrades
 
 For a setup made with an older version. A new setup needs none of these. In every
-step below, "the current wheel" is `npi_finder-0.7.7`; older wheels cannot be built
+step below, "the current wheel" is `npi_finder-0.7.8`; older wheels cannot be built
 from this code.
 
 ## Upgrade to 0.7.3
@@ -100,6 +100,17 @@ file in the app.
   provider's other records carry; otherwise a person decides.
 - `evaluation.json` has a new figure, `wrong_npi`: records given another provider's
   NPI.
+
+## Upgrade to 0.7.8
+
+What is labelled historical changed; the tables and the app did not. Build the current
+wheel, publish it to `npifinder-env`, and run notebooks 02 and 03 again, or upload a
+file in the app.
+
+- A value is historical below a confidence of 0.3, not 0.4, so some addresses that one
+  source reports are now listed.
+- An address with a confidence below 0.4 is listed with none of its values marked
+  active.
 
 ## Deploy the web app
 
