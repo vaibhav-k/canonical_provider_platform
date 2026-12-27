@@ -104,8 +104,12 @@ file in the app.
 ## Upgrade to 0.7.8
 
 What is labelled historical changed; the tables and the app did not. Build the current
-wheel, publish it to `npifinder-env`, and run notebooks 02 and 03 again, or upload a
-file in the app.
+wheel and publish it to `npifinder-env`. Then start a new run: an update keeps the
+cut-off saved with the last run and rebuilds only the providers that changed.
+
+- Notebooks: rename `Files/demo/run`, then run notebooks 02 and 03.
+- App: queue a `seed` job and run notebook 05. Records uploaded earlier are not in
+  the new run.
 
 - A value is historical below a confidence of 0.3, not 0.4, so some addresses that one
   source reports are now listed.
