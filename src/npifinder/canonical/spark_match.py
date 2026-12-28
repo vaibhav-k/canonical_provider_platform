@@ -40,6 +40,28 @@ _STATUS, _STATE, _BUCKET, _KIND, _ORDER = "_status", "_state", "_bucket", "_k", 
 _PART = "_part"
 
 
+class _Clock:
+    """Note how long each stage took, when somebody asked."""
+
+    def __init__(self, into: dict[str, float] | None) -> None:
+        self.into = into
+        self.last = perf_counter()
+
+    def lap(self, stage: str, frame: DataFrame | None = None) -> None:
+        """End ``stage``; ``frame`` is what it built, computed now to time it."""
+        if self.into is None:
+            return
+        if frame is not None:
+            frame.count()
+        now = perf_counter()
+        self.into[f"{stage}_seconds"] = round(now - self.last, 1)
+        self.last = now
+
+    def note(self, name: str, value: float) -> None:
+        if self.into is not None:
+            self.into[name] = value
+
+
 def _strings(names: Iterable[str]) -> StructType:
     return StructType([StructField(n, StringType()) for n in names])
 
@@ -122,16 +144,18 @@ def _score_rest(
     names: set[str],
     per_task: int,
     max_reference_rows: int,
+    clock: _Clock,
 ) -> DataFrame:
     """``score_partition`` over the records without a usable NPI, a state at a time."""
     counts = {r[_STATE]: r["count"] for r in rest.groupBy(_STATE).count().collect()}
     schema = _strings(SCORED_COLUMNS)
+    split = buckets(counts, per_task)
+    clock.note("tasks", sum(split.values()))
+    clock.note("largest_state_records", max(counts.values(), default=0))
     if not counts:
         return spark.createDataFrame([], schema)
     columns, held = valid.columns, registry.columns
-    tasks = spark.createDataFrame(
-        list(buckets(counts, per_task).items()), f"{_STATE} string, _n int"
-    )
+    tasks = spark.createDataFrame(list(split.items()), f"{_STATE} string, _n int")
     near_registry, near_pool = _reference(
         registry.withColumn(_ORDER, sf.monotonically_increasing_id()),
         valid.withColumn(_ORDER, sf.monotonically_increasing_id()),
@@ -140,7 +164,9 @@ def _score_rest(
     reference = near_registry.withColumn(_KIND, sf.lit("registry")).unionByName(
         near_pool.withColumn(_KIND, sf.lit("pool")), allowMissingColumns=True
     )
-    for row in reference.groupBy(_STATE).count().collect():
+    sizes = reference.groupBy(_STATE).count().collect()
+    clock.note("largest_state_reference_rows", max(r["count"] for r in sizes))
+    for row in sizes:
         if row["count"] > max_reference_rows:
             raise ValueError(
                 f"state '{row[_STATE]}' needs {row['count']} reference rows, "
@@ -164,6 +190,7 @@ def _score_rest(
             names=names,
         )
 
+    clock.lap("reference")
     return (
         dealt.groupBy(_STATE, _BUCKET)
         .cogroup(reference.join(copies, _STATE).groupBy(_STATE, _BUCKET))
@@ -181,6 +208,7 @@ def match_spark(
     per_task: int = 20_000,
     max_reference_rows: int = 3_000_000,
     max_loose: int = 500_000,
+    timings: dict[str, float] | None = None,
 ) -> DataFrame:
     """
     Match every record of a fresh run.
@@ -193,6 +221,8 @@ def match_spark(
         per_task: Records of one state that one task scores.
         max_reference_rows: Most reference rows a task may be given.
         max_loose: Most records nobody can place that the driver will group.
+        timings: Filled with the seconds of each stage and the size of the work.
+            Asking computes each stage as it ends, which can add a little time.
 
     Returns:
         ``MATCH_COLUMNS``, one row per record, in no particular order.
@@ -200,8 +230,10 @@ def match_spark(
     Raises:
         ValueError: A record id repeats, or one of the two limits is passed.
     """
+    clock = _Clock(timings)
     if records.groupBy("record_id").count().where("count > 1").take(1):
         raise ValueError("record_id values must be unique")
+    clock.lap("check_ids")
     columns = records.columns
     parts = int(spark.conf.get("spark.sql.shuffle.partitions") or "200")
     ready = _with_status(_standardised(records, taxonomy), registry, parts).persist()
@@ -209,17 +241,17 @@ def match_spark(
     rest = ready.where(sf.col(_STATUS) != "valid").withColumn(
         _STATE, _state_of("state")
     )
+    clock.lap("npi_status", ready)
     whole = registry.toPandas().fillna("")
+    clock.lap("registry_to_driver")
+    names = first_names(whole)
+    clock.lap("first_names")
     scored = _score_rest(
-        spark,
-        rest,
-        valid,
-        registry,
-        first_names(whole),
-        per_task,
-        max_reference_rows,
+        spark, rest, valid, registry, names, per_task, max_reference_rows, clock
     )
+    clock.lap("score", scored)
     changed, ids = _group_loose(scored, rest.select(columns), whole, max_loose)
+    clock.lap("group_loose")
     return _finish(ready, scored, changed, ids)
 
 
@@ -235,7 +267,8 @@ def compare_with_single_process(
         per_task: As in ``match_spark``.
 
     Returns:
-        The records, the rows that differ between the two, and the seconds of each.
+        The records, the rows that differ between the two, the seconds of each,
+        and the ``timings`` of ``match_spark``.
     """
     records = read_csv(data / "records.csv").fillna("")
     registry = read_csv(data / "registry.csv").fillna("")
@@ -243,15 +276,14 @@ def compare_with_single_process(
         r["source_value"]: r["standard"]
         for r in as_dicts(read_csv(data / "taxonomy.csv"))[1]
     }
+    stages: dict[str, float] = {}
     started = perf_counter()
-    table = match_spark(
-        spark,
-        spark.createDataFrame(records),
-        spark.createDataFrame(registry),
-        taxonomy,
-        per_task=per_task,
-    )
+    sent = spark.createDataFrame(records), spark.createDataFrame(registry)
+    stages["send_inputs_seconds"] = round(perf_counter() - started, 1)
+    table = match_spark(spark, *sent, taxonomy, per_task=per_task, timings=stages)
+    collecting = perf_counter()
     spread = {row["record_id"]: row.asDict() for row in table.collect()}
+    stages["collect_seconds"] = round(perf_counter() - collecting, 1)
     spark_seconds = perf_counter() - started
     started = perf_counter()
     whole, _ = match_records(standardise(records, taxonomy), registry)
@@ -265,6 +297,7 @@ def compare_with_single_process(
         "differing": differing,
         "spark_seconds": round(spark_seconds, 1),
         "single_process_seconds": round(single_seconds, 1),
+        **stages,
     }
 
 

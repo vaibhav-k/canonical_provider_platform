@@ -219,7 +219,7 @@ def _decorate(
         row["accepting_new_patients"] = _report(site.accepting, "YN", rng)
 
 
-def _spellings(name: str) -> tuple[str, str, str]:
+def spellings(name: str) -> tuple[str, str, str]:
     """The ways source systems write one specialty."""
     short = name.replace("Medicine", "Med").replace(", ", " - ")
     return name, name.upper(), short
@@ -236,7 +236,7 @@ def _respell(rows: list[Row], rng: random.Random) -> dict[str, str]:
         system = row["source_system"]
         if system not in style:
             style[system] = rng.randrange(3)
-        spelled = _spellings(standard)[style[system]]
+        spelled = spellings(standard)[style[system]]
         row["specialty"] = spelled
         taxonomy[spelled] = standard
     return taxonomy

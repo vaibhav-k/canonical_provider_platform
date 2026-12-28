@@ -17,7 +17,7 @@ web app was deployed on 25 December 2026.
 ## Set up the data side
 
 1. Build the wheel (`python -m pip install build`, then `python -m build --wheel`), add
-   `npi_finder-0.7.11` to the environment `npifinder-env` in place of the older wheel,
+   `npi_finder-0.7.13` to the environment `npifinder-env` in place of the older wheel,
    then **Save** and **Publish** > **Publish all**.
 2. Make the app's data on the laptop, then upload the folder to
    `Files/app/data` in lakehouse `demo`:
@@ -43,7 +43,7 @@ web app was deployed on 25 December 2026.
 ## Upgrades
 
 For a setup made with an older version. A new setup needs none of these. In every
-step below, "the current wheel" is `npi_finder-0.7.11`; older wheels cannot be built
+step below, "the current wheel" is `npi_finder-0.7.13`; older wheels cannot be built
 from this code.
 
 ## Upgrade to 0.7.3
@@ -140,12 +140,20 @@ new provider they get one provider ID. Build the current wheel, publish it to
 `npifinder-env`, then redeploy the app. Do both before deciding such a card. No new run
 or table change is needed.
 
-## Upgrade to 0.7.11
+## Upgrade to 0.7.12
 
 Adds matching on Spark, not yet used by the app or the other notebooks. To check it,
 publish the current wheel to `npifinder-env`, import `06_spark_match` and run it. It
-passes when `differing` is 0. It is built for Spark 4.1 (Fabric runtime 2.0), matches
+passes when `differing` is 0, and it reports the seconds of each stage.
+It is built for Spark 4.1 (Fabric runtime 2.0), matches
 a fresh run only and does not call Azure OpenAI. The app needs no redeploy.
+
+## Upgrade to 0.7.13
+
+Adds a speed test at volume. Publish the current wheel to `npifinder-env`, import
+`07_volume` and run it. It makes synthetic records from the demo registry, matches
+them on Spark and reports the seconds of each stage. It writes under `Files/volume`.
+The registry must hold one active provider for each 30 records.
 
 ## Deploy the web app
 
