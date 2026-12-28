@@ -20,3 +20,4 @@ data_compare/
 data*/
 decks/
 fabric/app/rayfin/functions/src/secrets.generated.ts
+fabric/app/rayfin/functions/runtimemetadata.json

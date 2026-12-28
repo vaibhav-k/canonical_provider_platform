@@ -96,7 +96,6 @@ NICKNAMES: Final[dict[str, str]] = {
     # Emily
     "em": "emily",
     "emmy": "emily",
-    "emma": "emily",
     # Andrew
     "andy": "andrew",
     "drew": "andrew",

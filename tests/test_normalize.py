@@ -276,3 +276,8 @@ def test_a_number_that_is_not_a_north_american_line_is_missing(
 ) -> None:
     """Better empty (skipped) than a guess that could read as a mismatch."""
     assert norm_phone(written) == ""
+
+
+def test_emma_is_a_name_of_its_own() -> None:
+    assert NICKNAMES.get("emma", "emma") == "emma"
+    assert NICKNAMES["emmy"] == "emily"

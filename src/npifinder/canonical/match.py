@@ -23,7 +23,13 @@ from ..matchers import (
     registry_reference,
 )
 from ..normalize import prepare
-from ..scoring import last_similarity, pair_score_plus
+from ..scoring import (
+    align_names,
+    last_similarity,
+    pair_score_plus,
+    phone_similarity,
+    street_similarity,
+)
 from ..settings import AdjudicatorSettings
 from ..stress import as_dicts, rows_to_frame
 from .ids import assign_ids, cluster_unmatched
@@ -33,6 +39,8 @@ Row = dict[str, str]
 
 # Below this surname similarity, two surnames are different names.
 _OTHER_SURNAME = 0.8
+# From this street similarity, two addresses are taken as one place.
+_SAME_STREET = 0.85
 
 MATCH_COLUMNS = (
     "record_id",
@@ -49,6 +57,47 @@ MATCH_COLUMNS = (
     "candidate_scores",
     "leaning",
 )
+
+
+def _first_names_differ(a: Row, b: Row) -> bool:
+    """True if both give a first name in full and they differ after nicknames."""
+    full = len(a["first_raw"]) > 1 and len(b["first_raw"]) > 1
+    return full and a["first"] != b["first"] and not _swapped(a["first"], b["first"])
+
+
+def _swapped(a: str, b: str) -> bool:
+    """True if one name is the other with two neighbouring letters changed round."""
+    if len(a) != len(b):
+        return False
+    at = [i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y]
+    return (
+        len(at) == 2
+        and at[1] == at[0] + 1
+        and a[at[0] : at[1] + 1] == b[at[1]] + b[at[0]]
+    )
+
+
+def _neighbours(a: Row, b: Row) -> bool:
+    """True if the house numbers differ on the same road with much the same phone."""
+    numbers = bool(a["number"] and b["number"]) and a["number"] != b["number"]
+    if not (numbers and phone_similarity(a, b)):
+        return False
+    roads = [{**row, "street": _road(row), "number": ""} for row in (a, b)]
+    similarity = street_similarity(*roads)
+    return similarity is not None and similarity >= _SAME_STREET
+
+
+def _road(row: Row) -> str:
+    """The street line without its house number."""
+    return row["street"].removeprefix(row["number"]).strip()
+
+
+def _same_place(a: Row, b: Row) -> bool:
+    """True if the phone is the same, or the street with its house number is."""
+    if phone_similarity(a, b) == 1.0:
+        return True
+    street = street_similarity(a, b)
+    return street is not None and street >= _SAME_STREET
 
 
 @dataclass
@@ -126,18 +175,28 @@ class _Matcher:
             if r["state"] != record["state"]
         )
 
-    def _only_a_surname_that_differs(self, record: Row, npi: str) -> bool:
-        """True if the record has no first name and its surname is not the entry's."""
-        if record["first"] or npi not in self.entries:
+    def _doubtful(self, record: Row, npi: str) -> bool:
+        """
+        True if a high score is not enough to accept this entry without a second look.
+
+        The score is a weighted mean, so agreeing fields can hide one that says this
+        is someone else, and a record with little in it can agree on all it has.
+        """
+        entry = self.entries.get(npi)
+        if entry is None:
             return False
-        alike = last_similarity(record, self.entries[npi])
-        return alike is not None and alike < _OTHER_SURNAME
+        record = align_names(record, entry)
+        if record["first"]:
+            return _first_names_differ(record, entry) or _neighbours(record, entry)
+        alike = last_similarity(record, entry)
+        other_surname = alike is not None and alike < _OTHER_SURNAME
+        return other_surname or not _same_place(record, entry)
 
     def _clear(self, record: Row, npi: str, score: float, margin: float) -> bool:
         """True if the rules alone can give this record the NPI."""
         if not npi or score < self.threshold or margin < self.min_margin:
             return False
-        return not self._only_a_surname_that_differs(record, npi)
+        return not self._doubtful(record, npi)
 
     def _look_alikes(self, record: Row, options: list[tuple[str, Row]]) -> list[str]:
         """

@@ -317,3 +317,65 @@ def test_a_surname_alone_is_not_matched_to_a_different_surname() -> None:
 
     assert (row["outcome"], row["npi"]) == ("needs_review", "")
     assert LOPEZ_NPI in row["candidates"].split(";")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"first_name": "Mario"},
+        {"address": "11 Elm Avenue"},
+        {"first_name": "", "address": "", "zip": "", "phone": ""},
+    ],
+    ids=["another first name", "another house number", "a surname alone"],
+)
+def test_a_doubtful_rule_match_is_not_accepted(fields: dict[str, str]) -> None:
+    row = run([record("R1", **fields)])["R1"]
+
+    assert (row["outcome"], row["npi"]) == ("needs_review", "")
+    assert LOPEZ_NPI in row["candidates"].split(";")
+
+
+def test_a_doubtful_rule_match_is_put_to_the_model() -> None:
+    client = Fake("1")
+
+    row = run([record("R1", first_name="Mario")], client=client)["R1"]
+
+    assert (client.calls, row["method"]) == (1, "adjudicator")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"first_name": "M"},
+        {"first_name": ""},
+        {"first_name": "Mraia"},
+        {"address": "400 Birch Lane", "phone": "737-555-0199", "zip": "78750"},
+    ],
+    ids=[
+        "an initial",
+        "no first name, same address",
+        "two letters swapped",
+        "moved",
+    ],
+)
+def test_enough_evidence_is_still_a_rule_match(fields: dict[str, str]) -> None:
+    row = run([record("R1", **fields)])["R1"]
+
+    assert (row["outcome"], row["npi"]) == ("match", LOPEZ_NPI)
+
+
+def test_another_road_is_not_taken_for_a_neighbouring_house() -> None:
+    fields = {
+        "first_name": "Robert",
+        "last_name": "Patel",
+        "suffix": "Jr",
+        "specialty": "Cardiology",
+        "address": "400 Birch Lane",
+        "city": "Dallas",
+        "zip": "75001",
+        "phone": "214-555-0101",
+    }
+
+    row = run([record("R1", **fields)])["R1"]
+
+    assert (row["outcome"], row["npi"]) == ("match", JR_NPI)
