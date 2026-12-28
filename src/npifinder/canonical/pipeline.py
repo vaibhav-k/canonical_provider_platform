@@ -143,7 +143,7 @@ def match_stage(
         settings=settings,
         previous=_history_of(previous),
     )
-    matches = decide_matches(matches, decided)
+    matches = decide_matches(matches, decided, inputs.records)
     return Matched(matches, merged, decided, remembering, started)
 
 

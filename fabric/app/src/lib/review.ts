@@ -128,12 +128,3 @@ export function matching<T extends Partial<Record<(typeof SEARCHED)[number], str
     SEARCHED.some((field) => item[field]?.toLowerCase().includes(wanted)),
   );
 }
-
-/** One page of a list, counted from 0, kept inside the pages that exist. */
-export function pageOf<T>(items: T[], asked: number, size: number) {
-  const pages = Math.max(1, Math.ceil(items.length / size));
-  const page = Math.min(Math.max(0, asked), pages - 1);
-  const rows = items.slice(page * size, (page + 1) * size);
-  const from = rows.length ? page * size + 1 : 0;
-  return { rows, page, pages, from, to: page * size + rows.length };
-}

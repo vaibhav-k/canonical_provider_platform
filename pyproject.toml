@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "npi-finder"
-version = "0.7.9"
+version = "0.7.11"
 description = "Compare approaches for recovering missing or invalid NPIs on provider records"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -54,6 +54,11 @@ dev = [
     "pandas-stubs>=2.0",
     "pyright>=1.1",
     "ruff>=0.5",
+    # For canonical/spark_match.py, which runs on Fabric's Spark (runtime 2.0).
+    "pyspark>=4.1,<4.2",
+    "pyarrow>=18",
+    # NumPy 2.6 ships stubs that pyright's strict mode rejects in learned.py.
+    "numpy<2.6",
 ]
 
 [project.scripts]
@@ -77,6 +82,9 @@ filterwarnings = ["error"]
 [tool.coverage.run]
 source = ["npifinder"]
 branch = true
+# Runs only on Spark, whose workers coverage does not see; tests compare it with
+# match_records where Java is installed.
+omit = ["*/canonical/spark_match.py"]
 
 [tool.coverage.report]
 # The gate: statement and branch coverage together must not fall below this.
@@ -94,7 +102,7 @@ explicit_package_bases = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["sklearn.*", "splink", "splink.*"]
+module = ["sklearn.*", "splink", "splink.*", "pyarrow.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

@@ -390,3 +390,56 @@ def test_a_decision_undone_and_made_again_brings_the_provider_back_active() -> N
             if r[column].startswith(own)
         }
         assert bands == {"active"}, table
+
+
+def _twins(**second: str) -> list[dict[str, str]]:
+    """The usual rows, with a second source record of the borderline person."""
+    rows = _rows()
+    first = next(r for r in rows if r["record_id"] == "B1")
+    return [*rows, first | {"record_id": "B2", "source_system": "B"} | second]
+
+
+def _new_providers(rows: list[dict[str, str]]) -> dict[str, str]:
+    """Record id to provider id after both are decided as a new provider."""
+    decisions = _decisions(
+        ("B2", "match", "new_provider", ""), ("B1", "match", "new_provider", "")
+    )
+    decided = apply_decisions(_full(rows), decisions)
+    again = _full(rows, previous=decided, decisions=decisions, as_of=LATER)
+    placed = {k: v["provider_id"] for k, v in _matches(decided).items()}
+    assert {k: v["provider_id"] for k, v in _matches(again).items()} == placed
+    return placed
+
+
+@pytest.mark.parametrize(
+    "second", [{}, {"specialty": ""}, {"address": "12  OAK STREET."}]
+)
+def test_look_alike_new_providers_share_one_id(second: dict[str, str]) -> None:
+    placed = _new_providers(_twins(**second))
+
+    assert placed["B1"] == placed["B2"] == provider_id("B1")
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        {"phone": "512-555-0199"},
+        {"first_name": "Roberta"},
+        {"suffix": "Jr"},
+        {"specialty": "PEDIATRICS"},
+    ],
+)
+def test_new_providers_that_differ_stay_apart(second: dict[str, str]) -> None:
+    placed = _new_providers(_twins(**second))
+
+    assert (placed["B1"], placed["B2"]) == (provider_id("B1"), provider_id("B2"))
+
+
+def test_records_without_a_phone_are_never_grouped() -> None:
+    rows = [
+        r | {"phone": ""} if r["record_id"] in {"B1", "B2"} else r for r in _twins()
+    ]
+
+    placed = _new_providers(rows)
+
+    assert placed["B1"] != placed["B2"]

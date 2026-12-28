@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 
 import pandas as pd
@@ -66,7 +67,59 @@ def checked(decisions: pd.DataFrame | None, known_npis: Collection[str]) -> list
     return rows
 
 
-def decide_matches(matches: pd.DataFrame, decisions: list[Row]) -> pd.DataFrame:
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", text.lower()))
+
+
+def _likeness(record: Row) -> tuple[str, ...] | None:
+    """Name, address and phone, or ``None`` when one of them is missing."""
+    name = _words(
+        " ".join(
+            record[c] for c in ("first_name", "middle_name", "last_name", "suffix")
+        )
+    )
+    address = _words(record["address"])
+    phone = re.sub(r"\D", "", record["phone"])
+    if not (name and address and phone):
+        return None
+    return name, address, _words(record["city"]), _words(record["state"]), phone
+
+
+def _shared_ids(
+    records: pd.DataFrame, matches: list[Row], decisions: list[Row]
+) -> dict[str, str]:
+    """
+    The provider ID of each record a reviewer called a new provider.
+
+    Records in review, or decided as new, are one person when their name, address and
+    phone agree and their specialties do not conflict. They take the ID of the one
+    decided first. The app shows the same records on one card (``lib/group.ts``).
+    """
+    new = {
+        d["item_id"]: (d["decided_at"], d["item_id"])
+        for d in decisions
+        if d["kind"] == "match" and not d["chosen_id"]
+    }
+    pool = set(new)
+    pool.update(r["record_id"] for r in matches if r["outcome"] == "needs_review")
+    alike: dict[tuple[str, ...], list[Row]] = {}
+    for record in as_dicts(records)[1]:
+        key = _likeness(record) if record["record_id"] in pool else None
+        if key:
+            alike.setdefault(key, []).append(record)
+    shared = {record_id: provider_id(record_id) for record_id in new}
+    for group in alike.values():
+        if len({_words(r["specialty"]) for r in group} - {""}) > 1:
+            continue
+        decided = sorted(new[r["record_id"]] for r in group if r["record_id"] in new)
+        for _, record_id in decided:
+            shared[record_id] = provider_id(decided[0][1])
+    return shared
+
+
+def decide_matches(
+    matches: pd.DataFrame, decisions: list[Row], records: pd.DataFrame
+) -> pd.DataFrame:
     """
     Apply the match decisions to the matches.
 
@@ -76,6 +129,7 @@ def decide_matches(matches: pd.DataFrame, decisions: list[Row]) -> pd.DataFrame:
     columns, rows = as_dicts(matches)
     by_record = {r["record_id"]: r for r in rows}
     issued = {r["npi"]: r["provider_id"] for r in rows if r["npi"] and r["provider_id"]}
+    shared = _shared_ids(records, rows, decisions)
     for decision in decisions:
         if decision["kind"] != "match":
             continue
@@ -88,7 +142,7 @@ def decide_matches(matches: pd.DataFrame, decisions: list[Row]) -> pd.DataFrame:
             provider_id=(
                 issued.get(chosen, provider_id(chosen))
                 if chosen
-                else provider_id(row["record_id"])
+                else shared[row["record_id"]]
             ),
             outcome="match" if chosen else "no_match",
             score="1.0",

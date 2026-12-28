@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { plainError, plainRunMessage } from '../src/lib/errors';
-import { errorText, matching, pageOf } from '../src/lib/review';
+import { errorText, matching } from '../src/lib/review';
 import { buildFilter, emptySearch, oneEach } from '../src/lib/search';
 
 describe('search by NPI', () => {
@@ -37,20 +37,6 @@ describe('matching', () => {
     for (const text of ['diaz', 'TULSA', 'ok', 'two own', 'r2']) {
       expect(matching(items, text).map((i) => i.item_id)).toEqual(['R2']);
     }
-  });
-});
-
-describe('pageOf', () => {
-  const items = Array.from({ length: 45 }, (_, i) => i);
-
-  it('returns twenty at a time and says which', () => {
-    expect(pageOf(items, 1, 20)).toMatchObject({ page: 1, pages: 3, from: 21, to: 40 });
-    expect(pageOf(items, 2, 20).rows).toEqual([40, 41, 42, 43, 44]);
-  });
-
-  it('stays on the last page when the list shrinks', () => {
-    expect(pageOf(items.slice(0, 5), 2, 20)).toMatchObject({ page: 0, pages: 1, from: 1, to: 5 });
-    expect(pageOf([], 0, 20)).toMatchObject({ page: 0, pages: 1, from: 0, to: 0 });
   });
 });
 

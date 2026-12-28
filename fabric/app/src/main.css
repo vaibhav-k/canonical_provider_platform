@@ -313,3 +313,53 @@ small.different {
 .choices td:nth-child(5) {
   white-space: nowrap;
 }
+/* Review: one collapsed card per record, with Apply always in view. */
+details.card {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  margin-bottom: 0.5rem;
+}
+details.card > summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 0.6rem 1rem;
+  cursor: pointer;
+}
+details.card > summary::before {
+  content: '▸';
+  color: var(--red);
+}
+details.card[open] > summary::before {
+  content: '▾';
+}
+details.card > summary span:last-child {
+  margin-left: auto;
+}
+details.card > fieldset {
+  border: 0;
+  margin: 0;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.picked {
+  color: var(--red);
+  font-weight: 600;
+}
+.actions {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fff;
+  padding: 0.75rem 0;
+}
+/* A long list of decisions scrolls inside its box, so the buttons stay reachable. */
+.actions .confirm ul {
+  max-height: 40vh;
+  overflow-y: auto;
+}

@@ -57,6 +57,10 @@ MATCH_COLUMNS = (
     "candidate_scores",
     "leaning",
 )
+# What scoring alone decides: the ID and the NPI status need the whole run.
+SCORED_COLUMNS = tuple(
+    c for c in MATCH_COLUMNS if c not in ("provider_id", "npi_status")
+)
 
 
 def _first_names_differ(a: Row, b: Row, names: set[str]) -> bool:
@@ -163,11 +167,15 @@ class _Matcher:
         threshold: float,
         min_margin: float,
         carried: set[str],
+        names: set[str] | None = None,
+        *,
+        check_other_states: bool = True,
     ) -> None:
         self.client = client
         self.settings = settings
         self.threshold = threshold
         self.min_margin = min_margin
+        self.check_other_states = check_other_states
         self.carried = carried  # NPIs that records with a usable NPI hold
         self.deactivated = {
             row["npi"]
@@ -180,9 +188,9 @@ class _Matcher:
             self.entries[row["npi"]] = row
             key = (row["first"], row["last"], row["phone"])
             self.elsewhere.setdefault(key, []).append(row)
-        self.first_names = {row["first"] for row in self.entries.values()}
+        self.first_names = names or {row["first"] for row in self.entries.values()}
 
-    def _across_states(self, record: Row) -> list[str]:
+    def across_states(self, record: Row) -> list[str]:
         """NPIs of providers of the same name and phone registered in another state."""
         if not record["phone"]:
             return []
@@ -292,14 +300,8 @@ class _Matcher:
             alike = self._look_alikes(record, options)
             row = self._settle(alike) if alike else self._adjudicate(record, options)
             return row | {"candidates": listed, "candidate_scores": scores}
-        away = self._across_states(record)
-        if away:
-            return _row(
-                "needs_review",
-                reason="same name and phone as a provider in another state",
-                candidates=";".join(away),
-            )
-        return _row("clustered", method="cluster")
+        away = self.across_states(record) if self.check_other_states else []
+        return _other_state(away) if away else _row("clustered", method="cluster")
 
     def _adjudicate(self, record: Row, options: list[tuple[str, Row]]) -> Row:
         if self.client is None:
@@ -326,6 +328,14 @@ class _Matcher:
         )
 
 
+def _other_state(away: list[str]) -> Row:
+    return _row(
+        "needs_review",
+        reason="same name and phone as a provider in another state",
+        candidates=";".join(away),
+    )
+
+
 def _row(
     outcome: str,
     *,
@@ -349,6 +359,84 @@ def _row(
         "candidate_scores": candidate_scores,
         "leaning": leaning,
     }
+
+
+def valid_npi_row(npi: str) -> Row:
+    """The row of a record whose own NPI can be trusted."""
+    return _row("valid_npi", npi=npi.strip(), score=1.0, method="npi")
+
+
+def in_other_states(records: pd.DataFrame, registry: pd.DataFrame) -> dict[str, Row]:
+    """
+    Records whose name and phone belong to a provider registered in another state.
+
+    This is the one check that needs the whole registry. Give it the records that
+    scoring left ``clustered``.
+
+    Returns:
+        Record id to the columns that replace those of its row.
+    """
+    matcher = _Matcher(
+        registry, None, AdjudicatorSettings(), THRESHOLD, MIN_MARGIN, set()
+    )
+    found: dict[str, Row] = {}
+    for record in prepare(records):
+        away = matcher.across_states(record)
+        if away:
+            found[record["record_id"]] = _other_state(away)
+    return found
+
+
+def score_partition(
+    records: pd.DataFrame,
+    registry: pd.DataFrame,
+    pool: pd.DataFrame,
+    *,
+    across_states: bool = True,
+    carried: set[str] | None = None,
+    names: set[str] | None = None,
+    client: LLMClient | None = None,
+    settings: AdjudicatorSettings | None = None,
+    threshold: float = THRESHOLD,
+    min_margin: float = MIN_MARGIN,
+    partition_by_state: bool = False,
+) -> pd.DataFrame:
+    """
+    Score records that have no usable NPI. Any part of them can be scored alone.
+
+    Args:
+        records: Records without a valid NPI.
+        registry: NPPES rows these records can reach (see ``partition``).
+        pool: Records with a valid NPI that these records can reach.
+        across_states: Look for the same name and phone in another state. Turn it
+            off when ``registry`` holds one state only, and check afterwards.
+        carried: NPIs that any record of the run holds; by default those of ``pool``.
+        names: First names in the whole registry; by default those of ``registry``.
+
+    Returns:
+        One row per record with ``SCORED_COLUMNS``. A record nobody can place is
+        ``clustered``, to be grouped with the others like it.
+    """
+    if records.empty:
+        return rows_to_frame(list(SCORED_COLUMNS), [])
+    scored = _score(records, registry, pool, partition_by_state=partition_by_state)
+    matcher = _Matcher(
+        registry,
+        client,
+        settings or AdjudicatorSettings(),
+        threshold,
+        min_margin,
+        {r["npi"].strip() for r in as_dicts(pool)[1]} if carried is None else carried,
+        names,
+        check_other_states=across_states,
+    )
+    return rows_to_frame(
+        list(SCORED_COLUMNS),
+        [
+            matcher.outcome(record, scored) | {"record_id": record["record_id"]}
+            for record in sorted(prepare(records), key=lambda r: r["record_id"])
+        ],
+    )
 
 
 def match_records(
@@ -389,21 +477,19 @@ def match_records(
         columns, [r for r in raw if by_status[r["record_id"]] != "valid"]
     )
     rows: dict[str, Row] = {
-        r["record_id"]: _row("valid_npi", npi=r["npi"].strip(), score=1.0, method="npi")
-        for r in as_dicts(valid)[1]
+        r["record_id"]: valid_npi_row(r["npi"]) for r in as_dicts(valid)[1]
     }
-    if not rest.empty:
-        scored = _score(rest, registry, valid, partition_by_state=partition_by_state)
-        matcher = _Matcher(
-            registry,
-            client,
-            settings or AdjudicatorSettings(),
-            threshold,
-            min_margin,
-            {r["npi"].strip() for r in as_dicts(valid)[1]},
-        )
-        for record in sorted(prepare(rest), key=lambda r: r["record_id"]):
-            rows[record["record_id"]] = matcher.outcome(record, scored)
+    scored = score_partition(
+        rest,
+        registry,
+        valid,
+        client=client,
+        settings=settings,
+        threshold=threshold,
+        min_margin=min_margin,
+        partition_by_state=partition_by_state,
+    )
+    rows |= {r["record_id"]: r for r in as_dicts(scored)[1]}
     loose = {i for i, r in rows.items() if r["outcome"] == "clustered"}
     groups = {i: r["npi"] for i, r in rows.items() if r["npi"]}
     if loose:

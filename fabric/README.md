@@ -17,7 +17,7 @@ web app was deployed on 25 December 2026.
 ## Set up the data side
 
 1. Build the wheel (`python -m pip install build`, then `python -m build --wheel`), add
-   `npi_finder-0.7.9` to the environment `npifinder-env` in place of the older wheel,
+   `npi_finder-0.7.11` to the environment `npifinder-env` in place of the older wheel,
    then **Save** and **Publish** > **Publish all**.
 2. Make the app's data on the laptop, then upload the folder to
    `Files/app/data` in lakehouse `demo`:
@@ -43,7 +43,7 @@ web app was deployed on 25 December 2026.
 ## Upgrades
 
 For a setup made with an older version. A new setup needs none of these. In every
-step below, "the current wheel" is `npi_finder-0.7.9`; older wheels cannot be built
+step below, "the current wheel" is `npi_finder-0.7.11`; older wheels cannot be built
 from this code.
 
 ## Upgrade to 0.7.3
@@ -133,6 +133,20 @@ The rules no longer accept these on score alone; the model or a person looks fir
 "Emma" is no longer read as a nickname of "Emily". Expect more model calls than with
 0.7.8, and possibly more records in the review queue.
 
+## Upgrade to 0.7.10
+
+Records in review that share a name, address and phone now show on one card, and as a
+new provider they get one provider ID. Build the current wheel, publish it to
+`npifinder-env`, then redeploy the app. Do both before deciding such a card. No new run
+or table change is needed.
+
+## Upgrade to 0.7.11
+
+Adds matching on Spark, not yet used by the app or the other notebooks. To check it,
+publish the current wheel to `npifinder-env`, import `06_spark_match` and run it. It
+passes when `differing` is 0. It is built for Spark 4.1 (Fabric runtime 2.0), matches
+a fresh run only and does not call Azure OpenAI. The app needs no redeploy.
+
 ## Deploy the web app
 
 Do this after the first run shows `done`.
@@ -159,7 +173,8 @@ Do this after the first run shows `done`.
    - **Upload** lists the rows that reuse a record ID, and waits for a tick before it
      replaces those records.
    - **Review** puts the newest uploads first, shows the record beside each candidate
-     and asks you to confirm. It shows 20 records a page, with a filter. **Undo**,
+     and asks you to confirm. Every waiting record is a card that opens when
+     clicked, the list has a filter, and **Apply** stays in view. **Undo**,
      under Decisions made, deletes a decision and runs again. Any app user can undo any
      user's decision; earlier runs keep the decisions they applied in
      `app_decisions.csv`.
