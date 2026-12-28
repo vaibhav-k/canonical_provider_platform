@@ -115,7 +115,7 @@ def _road(row: Row) -> str:
 
 def _same_place(a: Row, b: Row) -> bool:
     """True if the phone is the same, or the street with its house number is."""
-    if phone_similarity(a, b) == 1.0:
+    if a["phone"] and a["phone"] == b["phone"]:
         return True
     street = street_similarity(a, b)
     return street is not None and street >= _SAME_STREET
