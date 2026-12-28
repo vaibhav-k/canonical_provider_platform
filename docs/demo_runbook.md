@@ -24,7 +24,7 @@ From the project folder, with the package installed (`pip install -e .`). The NP
 zip can be given as it is:
 
 ```powershell
-npifinder-data nppes "$env:USERPROFILE\Downloads\NPPES_Data_Dissemination_December_2026_V2.zip" data\nppes.csv --states TX OK AR --taxonomy-map reference\nucc_taxonomy_26_1.csv
+npifinder-data nppes "$env:USERPROFILE\Downloads\NPPES_Data_Dissemination_December_2026_V2.zip" data\nppes.csv --states TX OK AR LA --taxonomy-map reference\nucc_taxonomy_26_1.csv
 npifinder-canonical slice --registry data\nppes.csv --out data\slice --providers 1000
 ```
 
@@ -80,7 +80,7 @@ It runs on the laptop and needs nothing from Perspecta.
 npifinder-canonical dac --file "$env:USERPROFILE\Downloads\DAC_NationalDownloadableFile.csv" --registry data\nppes.csv --out data\dac --clinicians 2000
 ```
 
-`data\nppes.csv` is the NPPES extract for TX, OK and AR made above. The figures are
+`data\nppes.csv` is the NPPES extract for TX, OK, AR and LA made above. The figures are
 printed and saved in `data\dac\score.json`; `matches.csv` shows each record.
 Add `--llm` to ask Azure OpenAI about doubtful records, using the values in `.env`.
 

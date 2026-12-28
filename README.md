@@ -322,7 +322,7 @@ npifinder-review apply runs/<run_id> runs/<run_id>/review_queue.csv --data-dir d
 `npifinder-canonical` goes past finding an NPI. It gives every source record a provider or a place in a review queue, groups records that have no NPI, chooses one value for each field with its source, date and confidence, and keeps provider and location IDs the same from one run to the next.
 
 ```powershell
-npifinder-data nppes <NPPES zip> data\nppes.csv --states TX OK AR --taxonomy-map reference\nucc_taxonomy_26_1.csv
+npifinder-data nppes <NPPES zip> data\nppes.csv --states TX OK AR LA --taxonomy-map reference\nucc_taxonomy_26_1.csv
 npifinder-canonical slice --registry data\nppes.csv --out data\slice --providers 1000   # synthetic source records
 npifinder-canonical run --data data\slice --out runs\run1                               # add --llm to ask Azure OpenAI
 npifinder-canonical report --run runs\run1 --data data\slice                             # accuracy and gates
