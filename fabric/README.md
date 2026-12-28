@@ -124,8 +124,9 @@ matches.
 
 The rules no longer accept these on score alone; the model or a person looks first:
 
-- A first name that differs from the NPPES entry. A nickname, an initial or two
-  swapped neighbouring letters do not count as different.
+- A first name that differs from the NPPES entry. A nickname, an initial or a typo
+  does not count as different. A typo is two swapped neighbouring letters, or one
+  wrong, missing or extra letter inside a name that no NPPES provider has.
 - A house number that differs on the same road with much the same phone.
 - A record with no first name, unless its phone or its street matches.
 

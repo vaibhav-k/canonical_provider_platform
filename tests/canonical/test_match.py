@@ -323,10 +323,16 @@ def test_a_surname_alone_is_not_matched_to_a_different_surname() -> None:
     "fields",
     [
         {"first_name": "Mario"},
+        {"first_name": "Daria"},
         {"address": "11 Elm Avenue"},
         {"first_name": "", "address": "", "zip": "", "phone": ""},
     ],
-    ids=["another first name", "another house number", "a surname alone"],
+    ids=[
+        "another first name",
+        "another first letter",
+        "another house number",
+        "a surname alone",
+    ],
 )
 def test_a_doubtful_rule_match_is_not_accepted(fields: dict[str, str]) -> None:
     row = run([record("R1", **fields)])["R1"]
@@ -349,12 +355,16 @@ def test_a_doubtful_rule_match_is_put_to_the_model() -> None:
         {"first_name": "M"},
         {"first_name": ""},
         {"first_name": "Mraia"},
+        {"first_name": "Mara"},
+        {"first_name": "Marla"},
         {"address": "400 Birch Lane", "phone": "737-555-0199", "zip": "78750"},
     ],
     ids=[
         "an initial",
         "no first name, same address",
         "two letters swapped",
+        "a letter missing",
+        "a letter wrong",
         "moved",
     ],
 )
@@ -379,3 +389,20 @@ def test_another_road_is_not_taken_for_a_neighbouring_house() -> None:
     row = run([record("R1", **fields)])["R1"]
 
     assert (row["outcome"], row["npi"]) == ("match", JR_NPI)
+
+
+def test_a_name_that_another_provider_holds_is_not_taken_for_a_typo() -> None:
+    providers = as_dicts(registry())[1]
+    other = providers[0] | {
+        "npi": npi(987),
+        "first_name": "Mara",
+        "last_name": "Quist",
+        "phone": "512-555-8888",
+    }
+
+    matches, _ = match_records(
+        pd.DataFrame([record("R1", first_name="Mara")]),
+        pd.DataFrame([*providers, other]),
+    )
+
+    assert as_dicts(matches)[1][0]["outcome"] == "needs_review"

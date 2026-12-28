@@ -59,10 +59,27 @@ MATCH_COLUMNS = (
 )
 
 
-def _first_names_differ(a: Row, b: Row) -> bool:
-    """True if both give a first name in full and they differ after nicknames."""
+def _first_names_differ(a: Row, b: Row, names: set[str]) -> bool:
+    """
+    True if record ``a`` and entry ``b`` give different first names in full.
+
+    ``names`` holds the first names in NPPES. A nickname, two swapped letters and a
+    typo are the same name.
+    """
     full = len(a["first_raw"]) > 1 and len(b["first_raw"]) > 1
-    return full and a["first"] != b["first"] and not _swapped(a["first"], b["first"])
+    if not full or a["first"] == b["first"] or _swapped(a["first"], b["first"]):
+        return False
+    return a["first"] in names or not _one_letter_off(a["first"], b["first"])
+
+
+def _one_letter_off(a: str, b: str) -> bool:
+    """True if one letter inside the name is missing, added or wrong."""
+    short, long = sorted((a, b), key=len)
+    inside = range(1, len(long) - 1)
+    if len(long) == len(short):
+        at = [i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y]
+        return len(at) == 1 and at[0] in inside
+    return any(long[:i] + long[i + 1 :] == short for i in inside)
 
 
 def _swapped(a: str, b: str) -> bool:
@@ -163,6 +180,7 @@ class _Matcher:
             self.entries[row["npi"]] = row
             key = (row["first"], row["last"], row["phone"])
             self.elsewhere.setdefault(key, []).append(row)
+        self.first_names = {row["first"] for row in self.entries.values()}
 
     def _across_states(self, record: Row) -> list[str]:
         """NPIs of providers of the same name and phone registered in another state."""
@@ -187,7 +205,9 @@ class _Matcher:
             return False
         record = align_names(record, entry)
         if record["first"]:
-            return _first_names_differ(record, entry) or _neighbours(record, entry)
+            return _first_names_differ(record, entry, self.first_names) or _neighbours(
+                record, entry
+            )
         alike = last_similarity(record, entry)
         other_surname = alike is not None and alike < _OTHER_SURNAME
         return other_surname or not _same_place(record, entry)
