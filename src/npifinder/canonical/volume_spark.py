@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from time import perf_counter
 
 import pandas as pd
@@ -12,6 +13,7 @@ from pyspark.sql import functions as sf
 
 from .slice import RECORD_COLUMNS
 from .spark_match import match_spark
+from .spark_survivorship import survive_spark
 from .volume import BLOCK_PROVIDERS, block_records, providers_needed
 
 _BLOCK = "_block"
@@ -125,4 +127,63 @@ def time_spark_match(
         "spark_seconds": round(seconds, 1),
         "ms_per_record": round(1000 * seconds / count, 3),
         **stages,
+    }
+
+
+def time_spark_survive(
+    spark: SparkSession,
+    records: DataFrame,
+    matches: DataFrame,
+    registry: DataFrame,
+    taxonomy: dict[str, str],
+    out: str,
+    *,
+    as_of: date,
+    providers_per_task: int = 1_000,
+) -> dict[str, float]:
+    """
+    Build the canonical tables on Spark, write them under ``out`` and time it.
+
+    Volume records come with no verified feed or feed groups, so there is none here:
+    each source system counts as its own group.
+
+    Args:
+        spark: The session.
+        records: Records in the source layout.
+        matches: What matching wrote for those records.
+        registry: NPPES rows, all columns text, one per NPI.
+        taxonomy: Specialty spellings to standard names.
+        out: Folder for the tables, one parquet folder each.
+        as_of: The day the run describes.
+        providers_per_task: As in ``survive_spark``.
+
+    Returns:
+        The records, the providers, the seconds and the milliseconds per record.
+    """
+    count = records.count()
+    verified = spark.createDataFrame([], records.schema)
+    feeds = spark.createDataFrame([], "source_system string, feed_group string")
+    started = perf_counter()
+    tables = survive_spark(
+        spark,
+        records,
+        matches,
+        verified,
+        feeds,
+        registry,
+        as_of,
+        taxonomy=taxonomy,
+        providers_per_task=providers_per_task,
+    )
+    for name, table in tables.items():
+        table.write.mode("overwrite").parquet(f"{out}/{name}")
+    seconds = perf_counter() - started
+    providers = tables["provider"].count()
+    for table in tables.values():
+        table.unpersist()
+    return {
+        "records": count,
+        "providers": providers,
+        "spark_seconds": round(seconds, 1),
+        "ms_per_record": round(1000 * seconds / count, 3),
     }

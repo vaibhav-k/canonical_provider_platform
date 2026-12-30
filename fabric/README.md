@@ -17,7 +17,7 @@ web app was deployed on 25 December 2026.
 ## Set up the data side
 
 1. Build the wheel (`python -m pip install build`, then `python -m build --wheel`), add
-   `npi_finder-0.7.20` to the environment `npifinder-env` in place of the older wheel,
+   `npi_finder-0.7.21` to the environment `npifinder-env` in place of the older wheel,
    then **Save** and **Publish** > **Publish all**.
 2. Make the app's data on the laptop, then upload the folder to
    `Files/app/data` in lakehouse `demo`:
@@ -43,8 +43,16 @@ web app was deployed on 25 December 2026.
 ## Upgrades
 
 For a setup made with an older version. A new setup needs none of these. In every
-step below, "the current wheel" is `npi_finder-0.7.20`; older wheels cannot be built
+step below, "the current wheel" is `npi_finder-0.7.21`; older wheels cannot be built
 from this code.
+
+## Upgrade to 0.7.21
+
+Provider records can now be built on Spark, with the same tables as on one machine
+for a full run. Build the wheel, replace 0.7.20 with it in `npifinder-env`, publish,
+and import `fabric/notebooks/07_volume.ipynb` again. Its last cell reads the matches
+of a volume run and writes the tables to `Files/volume/<records>/canonical`. Volume
+records have no verified feed or feed groups. It has not run on Fabric yet.
 
 ## Upgrade to 0.7.3
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "npi-finder"
-version = "0.7.20"
+version = "0.7.21"
 description = "Compare approaches for recovering missing or invalid NPIs on provider records"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -84,7 +84,11 @@ source = ["npifinder"]
 branch = true
 # Runs only on Spark, whose workers coverage does not see; tests compare it with
 # match_records where Java is installed.
-omit = ["*/canonical/spark_match.py", "*/canonical/volume_spark.py"]
+omit = [
+    "*/canonical/spark_match.py",
+    "*/canonical/spark_survivorship.py",
+    "*/canonical/volume_spark.py",
+]
 
 [tool.coverage.report]
 # The gate: statement and branch coverage together must not fall below this.
