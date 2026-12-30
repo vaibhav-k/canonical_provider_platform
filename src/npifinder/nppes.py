@@ -233,6 +233,50 @@ def _kept(npi: str, fraction: float, seed: int) -> bool:
     return zlib.crc32(f"{npi}|{seed}".encode()) % 1_000_000 < int(fraction * 1_000_000)
 
 
+def _registry_rows(
+    path: Path,
+    *,
+    states: Collection[str],
+    fraction: float,
+    limit: int | None,
+    seed: int,
+    taxonomy_map: Mapping[str, str] | None,
+    chunksize: int,
+) -> Generator[list[Row], None, None]:
+    """
+    The eligible rows of the file in registry layout, a chunk of the file at a time.
+
+    The options are checked before the first list, so nothing is written for a file or
+    an option that cannot be used.
+    """
+    if not 0 < fraction <= 1:
+        raise NppesError(f"fraction must be above 0 and at most 1, not {fraction}")
+    if limit is not None and limit < 1:
+        raise NppesError(f"limit must be at least 1, not {limit}")
+    wanted = {s.upper() for s in states}
+    mapping = taxonomy_map or {}
+    _check_header(path)
+    left = limit
+    with closing(_chunks(path, chunksize)) as chunks:
+        for chunk in chunks:
+            rows = [
+                _registry_row(raw, mapping)
+                for raw in chunk
+                if _eligible(raw, wanted)
+                and _kept(raw[COLUMNS["npi"]].strip(), fraction, seed)
+            ][:left]
+            yield rows
+            if left is not None:
+                left -= len(rows)
+                if not left:
+                    return
+
+
+def _frame(rows: list[Row]) -> pd.DataFrame:
+    """``rows`` with the registry columns, all text."""
+    return pd.DataFrame(rows, columns=pd.Index(REGISTRY_COLUMNS), dtype=str)
+
+
 def read_nppes(
     path: Path,
     *,
@@ -264,21 +308,66 @@ def read_nppes(
         NppesError: The file is missing, or lacks a column the reader needs, or
             ``fraction`` or ``limit`` is out of range.
     """
-    if not 0 < fraction <= 1:
-        raise NppesError(f"fraction must be above 0 and at most 1, not {fraction}")
-    if limit is not None and limit < 1:
-        raise NppesError(f"limit must be at least 1, not {limit}")
-    wanted = {s.upper() for s in states}
-    mapping = taxonomy_map or {}
-    _check_header(path)
-    rows: list[Row] = []
-    with closing(_chunks(path, chunksize)) as chunks:
-        for chunk in chunks:
-            for raw in chunk:
-                if _eligible(raw, wanted) and _kept(
-                    raw[COLUMNS["npi"]].strip(), fraction, seed
-                ):
-                    rows.append(_registry_row(raw, mapping))
-            if limit is not None and len(rows) >= limit:
-                break
-    return pd.DataFrame(rows[:limit], columns=pd.Index(REGISTRY_COLUMNS), dtype=str)
+    parts = _registry_rows(
+        path,
+        states=states,
+        fraction=fraction,
+        limit=limit,
+        seed=seed,
+        taxonomy_map=taxonomy_map,
+        chunksize=chunksize,
+    )
+    return _frame([row for part in parts for row in part])
+
+
+def save_nppes(
+    path: Path,
+    output: Path,
+    *,
+    states: Collection[str] = (),
+    fraction: float = 1.0,
+    limit: int | None = None,
+    seed: int = 0,
+    taxonomy_map: Mapping[str, str] | None = None,
+    chunksize: int = 200_000,
+) -> int:
+    """
+    Write the registry of an NPPES download to ``output``, a chunk at a time.
+
+    The file is the one that ``read_nppes`` followed by ``to_csv`` would write, without
+    holding the whole registry in memory, so the national download fits.
+
+    Args:
+        path: As in ``read_nppes``.
+        output: Registry CSV to write.
+        states: As in ``read_nppes``.
+        fraction: As in ``read_nppes``.
+        limit: As in ``read_nppes``.
+        seed: As in ``read_nppes``.
+        taxonomy_map: As in ``read_nppes``.
+        chunksize: As in ``read_nppes``.
+
+    Returns:
+        The number of providers written.
+
+    Raises:
+        NppesError: As in ``read_nppes``.
+    """
+    parts = _registry_rows(
+        path,
+        states=states,
+        fraction=fraction,
+        limit=limit,
+        seed=seed,
+        taxonomy_map=taxonomy_map,
+        chunksize=chunksize,
+    )
+    empty: list[Row] = []
+    first = next(parts, empty)
+    count = len(first)
+    with output.open("w", newline="", encoding="utf-8") as handle:
+        _frame(first).to_csv(handle, index=False)
+        for part in parts:
+            _frame(part).to_csv(handle, index=False, header=False)
+            count += len(part)
+    return count

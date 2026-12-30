@@ -10,7 +10,7 @@ outranks a rival backed by one.
 import pandas as pd
 from factories import JR_NPI, VALID_NPI, record, registry, training_pool
 
-from npifinder.matchers import ReferenceMatcher, ensemble_plus
+from npifinder.matchers import ROW_COUNT, ReferenceMatcher, ensemble_plus
 from npifinder.pipeline import APPROACHES, build_matcher
 from npifinder.stress import as_dicts, rows_to_frame
 
@@ -88,3 +88,16 @@ def test_the_counting_approach_is_offered_and_builds() -> None:
     assert "ensemble-vote" in APPROACHES
     matcher = build_matcher("ensemble-vote", training_pool(), registry())
     assert matcher.predict(record(record_id="q1"))["record_id"].tolist() == ["q1"]
+
+
+def test_a_row_that_stands_for_many_votes_as_many() -> None:
+    """One row counted five times outvotes the stray one, as five rows would."""
+    columns, rows = as_dicts(_pool([VALID_NPI, STRANGER_NPI]))
+    rows = [row | {ROW_COUNT: n} for row, n in zip(rows, ("5", "1"), strict=True)]
+    counted = rows_to_frame([*columns, ROW_COUNT], rows)
+    repeated = _pool([VALID_NPI] * 5 + [STRANGER_NPI])
+
+    collapsed = _best(ReferenceMatcher("pool", counted, vote_ratio=3.0))
+
+    assert collapsed == _best(ReferenceMatcher("pool", repeated, vote_ratio=3.0))
+    assert collapsed[1] >= 0.03

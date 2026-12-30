@@ -7,6 +7,7 @@ doubtful ones, and what nobody can place is grouped into providers without an NP
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import pandas as pd
@@ -16,7 +17,10 @@ from ..defaults import CANDIDATES, MIN_MARGIN, THRESHOLD
 from ..llm import BudgetExceededError, LLMClient
 from ..matchers import (
     Candidates,
+    EnsembleMatcher,
+    Predictions,
     best_of,
+    blocking_keys,
     ensemble_plus,
     narrow_blocking_keys,
     prediction_lookup,
@@ -135,9 +139,20 @@ def _score(
     pool: pd.DataFrame,
     *,
     partition_by_state: bool,
+    clear: Callable[[Row, str, float, float], bool],
 ) -> _Scored:
+    """
+    Score each record against the registry and the pool, on narrow keys first.
+
+    The broad keys share initials, so what they find in the pool grows with the number
+    of records. Only a record the narrow keys leave unclear is searched again on them.
+    """
     matcher = ensemble_plus(
-        registry, pool, votes=True, registry_keys=narrow_blocking_keys
+        registry,
+        pool,
+        votes=True,
+        registry_keys=narrow_blocking_keys,
+        pool_keys=narrow_blocking_keys,
     )
     parts = [rest]
     if partition_by_state:
@@ -149,11 +164,34 @@ def _score(
     scored = _Scored({}, {})
     for part in parts:
         rows_of_part = prepare(part)
-        found = [s.score_rows(rows_of_part, CANDIDATES) for s in matcher.sources]
-        combined = matcher.ensemble.combine([predictions for predictions, _ in found])
-        scored.predictions.update(prediction_lookup(combined))
-        scored.candidates.update(best_of([c for _, c in found], CANDIDATES))
+        near = matcher.registry.score_rows(rows_of_part, CANDIDATES)
+        first = matcher.pool.score_rows(rows_of_part, CANDIDATES)
+        _combine(scored, matcher.ensemble, near, first)
+        unclear = [
+            r for r in rows_of_part if not clear(r, *scored.predictions[r["record_id"]])
+        ]
+        wider = matcher.pool.score_rows(unclear, CANDIDATES, blocking_keys)
+        ids = [r["record_id"] for r in unclear]
+        _combine(
+            scored, matcher.ensemble, ({i: near[0][i] for i in ids}, near[1]), wider
+        )
     return scored
+
+
+def _combine(
+    scored: _Scored,
+    ensemble: EnsembleMatcher,
+    registry_found: tuple[Predictions, Candidates],
+    pool_found: tuple[Predictions, Candidates],
+) -> None:
+    """Put the two sources' results together for the records they were given."""
+    predictions, candidates = registry_found
+    if not predictions:
+        return
+    combined = ensemble.combine([predictions, pool_found[0]])
+    scored.predictions.update(prediction_lookup(combined))
+    mine = {i: candidates[i] for i in predictions}
+    scored.candidates.update(best_of([mine, pool_found[1]], CANDIDATES))
 
 
 class _Matcher:
@@ -387,6 +425,27 @@ def in_other_states(records: pd.DataFrame, registry: pd.DataFrame) -> dict[str, 
     return found
 
 
+def signatures(records: pd.DataFrame) -> list[str]:
+    """
+    Return what each record is compared on, as one string, in the order given.
+
+    Records without a usable NPI that share it get the same scores and the same
+    outcome, so only one of them needs scoring. It holds every normalised field but
+    the record ID and the record's own NPI, which nothing compares.
+    """
+    return [
+        "\x1f".join(v for k, v in row.items() if k not in ("record_id", "npi"))
+        for row in prepare(records)
+    ]
+
+
+def _copies(records: pd.DataFrame) -> dict[str, str]:
+    """Record ID to the ID of the first record that reads the same."""
+    first: dict[str, str] = {}
+    pairs = zip(records["record_id"], signatures(records), strict=True)
+    return {i: first.setdefault(signature, i) for i, signature in sorted(pairs)}
+
+
 def score_partition(
     records: pd.DataFrame,
     registry: pd.DataFrame,
@@ -419,7 +478,11 @@ def score_partition(
     """
     if records.empty:
         return rows_to_frame(list(SCORED_COLUMNS), [])
-    scored = _score(records, registry, pool, partition_by_state=partition_by_state)
+    same = _copies(records)
+    columns, rows = as_dicts(records)
+    distinct = rows_to_frame(
+        columns, [r for r in rows if same[r["record_id"]] == r["record_id"]]
+    )
     matcher = _Matcher(
         registry,
         client,
@@ -430,12 +493,20 @@ def score_partition(
         names,
         check_other_states=across_states,
     )
+    scored = _score(
+        distinct,
+        registry,
+        pool,
+        partition_by_state=partition_by_state,
+        clear=matcher._clear,  # pyright: ignore[reportPrivateUsage]
+    )
+    placed = {
+        record["record_id"]: matcher.outcome(record, scored)
+        for record in sorted(prepare(distinct), key=lambda r: r["record_id"])
+    }
     return rows_to_frame(
         list(SCORED_COLUMNS),
-        [
-            matcher.outcome(record, scored) | {"record_id": record["record_id"]}
-            for record in sorted(prepare(records), key=lambda r: r["record_id"])
-        ],
+        [placed[first] | {"record_id": record_id} for record_id, first in same.items()],
     )
 
 

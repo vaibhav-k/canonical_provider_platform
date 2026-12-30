@@ -35,7 +35,7 @@ from .extract import (
     read_mapping,
     standardize,
 )
-from .nppes import NppesError, read_nppes
+from .nppes import NppesError, read_nppes, save_nppes
 from .pipeline import read_csv
 from .stress import as_dicts
 from .synth import (
@@ -129,17 +129,17 @@ def _taxonomy(path: Path | None) -> dict[str, str]:
 
 def _run_nppes(args: argparse.Namespace) -> None:
     """Handle the ``nppes`` subcommand."""
-    registry = read_nppes(
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    count = save_nppes(
         args.source,
+        args.output,
         states=args.states,
         fraction=args.fraction,
         limit=args.limit,
         seed=args.seed,
         taxonomy_map=_taxonomy(args.taxonomy_map),
     )
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    registry.to_csv(args.output, index=False)
-    print(f"Wrote {len(registry):,} providers to {args.output}")
+    print(f"Wrote {count:,} providers to {args.output}")
 
 
 def _write_records(registry: pd.DataFrame, args: argparse.Namespace) -> None:

@@ -58,7 +58,7 @@ class Matcher(Protocol):
         ...
 
 
-def _blocking_keys(row: Row) -> list[tuple[str, ...]]:
+def blocking_keys(row: Row) -> list[tuple[str, ...]]:
     """
     Cheap keys so that only plausible candidates are scored.
 
@@ -91,15 +91,15 @@ def narrow_blocking_keys(row: Row) -> list[tuple[str, ...]]:
 
     Two rows are compared if they share the phone, or the ZIP and house number, or
     are in one state with the same surname start and first initial, or have the same
-    two names in either order. Unlike ``_blocking_keys``, the same initials or the
+    two names in either order. Unlike ``blocking_keys``, the same initials or the
     same three letters of a surname are not enough on their own.
 
-    A row lacking a first or last name keeps every key of ``_blocking_keys``: with
+    A row lacking a first or last name keeps every key of ``blocking_keys``: with
     fewer to compare, a rival would go unseen and the only one left look certain.
     """
     if not (row["first_raw"] and row["last"]):
-        return _blocking_keys(row)
-    keys = [k for k in _blocking_keys(row) if k[0] in ("phone", "address")]
+        return blocking_keys(row)
+    keys = [k for k in blocking_keys(row) if k[0] in ("phone", "address")]
     state, first, last = row["state"], row["first_raw"], row["last"]
     if state:
         initials = {first[0], (row["first"] or first)[0]}
@@ -119,18 +119,26 @@ def same_state(a: Row, b: Row) -> bool:
 class BlockIndex:
     """Index reference rows by blocking key, to find plausible candidates quickly."""
 
-    def __init__(self, rows: list[Row], keys: BlockingKeys = _blocking_keys) -> None:
+    def __init__(self, rows: list[Row], keys: BlockingKeys = blocking_keys) -> None:
         """Index ``rows`` (normalised) by ``keys``; positions refer to this list."""
         self._keys = keys
         self._index: dict[tuple[str, ...], list[int]] = defaultdict(list)
         for i, row in enumerate(rows):
             # The usual keys stay indexed for the rows that are looked up by them.
-            for key in dict.fromkeys([*_blocking_keys(row), *keys(row)]):
+            for key in dict.fromkeys([*blocking_keys(row), *keys(row)]):
                 self._index[key].append(i)
 
-    def candidates(self, record: Row) -> list[int]:
-        """Positions of reference rows that share a blocking key with ``record``."""
-        found = {i for key in self._keys(record) for i in self._index.get(key, ())}
+    def candidates(self, record: Row, keys: BlockingKeys | None = None) -> list[int]:
+        """
+        Positions of reference rows that share a blocking key with ``record``.
+
+        Args:
+            record: A normalised record.
+            keys: Look the record up by these instead of the index's own keys, for
+                example ``blocking_keys`` on an index built with narrower ones.
+        """
+        by = keys or self._keys
+        found = {i for key in by(record) for i in self._index.get(key, ())}
         return sorted(found)
 
 
@@ -142,13 +150,17 @@ VOTE_DISCOUNT = 0.1
 VOTE_RATIO = 3.0
 
 
-def _votes(npis: list[str], scores: list[float]) -> dict[str, int]:
+# A reference column saying how many identical rows one row stands for.
+ROW_COUNT = "row_count"
+
+
+def _votes(npis: list[str], scores: list[float], sizes: list[int]) -> dict[str, int]:
     """Count, for each NPI, the rows that score within ``VOTE_WINDOW`` of the best."""
     floor = max(scores) - VOTE_WINDOW
     counts: dict[str, int] = {}
-    for npi, score in zip(npis, scores, strict=True):
+    for npi, score, size in zip(npis, scores, sizes, strict=True):
         if score >= floor:
-            counts[npi] = counts.get(npi, 0) + 1
+            counts[npi] = counts.get(npi, 0) + size
     return counts
 
 
@@ -212,7 +224,7 @@ class ReferenceMatcher:
         weights: dict[str, float] | None = None,
         scorer: BatchScorer | None = None,
         vote_ratio: float = 0.0,
-        keys: BlockingKeys = _blocking_keys,
+        keys: BlockingKeys = blocking_keys,
     ) -> None:
         """
         Prepare the reference rows and their blocking index.
@@ -237,6 +249,12 @@ class ReferenceMatcher:
         prepared = prepare(reference, address_col)
         self._kept = [i for i, row in enumerate(prepared) if row["npi"]]
         self._rows = [prepared[i] for i in self._kept]
+        sizes = (
+            reference[ROW_COUNT].tolist()
+            if ROW_COUNT in reference
+            else [1] * len(prepared)
+        )
+        self._sizes = [int(sizes[i]) for i in self._kept]
         self._source = reference
         self._blocks = BlockIndex(self._rows, keys)
         self._scorer = scorer or rule_scorer(weights)
@@ -260,18 +278,21 @@ class ReferenceMatcher:
         positions = [self._kept[i] for i in self._blocks.candidates(record)]
         return self._source.take(positions)  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
 
-    def _ranked(self, record: Row) -> list[tuple[str, float, Row]]:
+    def _ranked(
+        self, record: Row, keys: BlockingKeys | None = None
+    ) -> list[tuple[str, float, Row]]:
         """
         Score the plausible candidates and return the best row of each distinct NPI.
 
         The list is sorted best first, ties broken by NPI so the order never depends on
         the order the reference rows arrived in.
         """
-        candidates = [
-            self._rows[i]
-            for i in self._blocks.candidates(record)
+        positions = [
+            i
+            for i in self._blocks.candidates(record, keys)
             if same_state(record, self._rows[i])
         ]
+        candidates = [self._rows[i] for i in positions]
         scores = self._scorer(record, candidates) if candidates else []
         best_by_npi: dict[str, tuple[float, Row]] = {}
         for row, score in zip(candidates, scores, strict=True):
@@ -279,11 +300,14 @@ class ReferenceMatcher:
                 best_by_npi[row["npi"]] = (score, row)
         ranked = [(npi, score, row) for npi, (score, row) in best_by_npi.items()]
         if self._vote_ratio > 0 and len(ranked) > 1:
-            votes = _votes([row["npi"] for row in candidates], scores)
+            sizes = [self._sizes[i] for i in positions]
+            votes = _votes([row["npi"] for row in candidates], scores, sizes)
             return _rank_by_votes(ranked, votes, self._vote_ratio)
         return sorted(ranked, key=lambda item: (-item[1], item[0]))
 
-    def score_rows(self, rows: list[Row], k: int) -> tuple[Predictions, Candidates]:
+    def score_rows(
+        self, rows: list[Row], k: int, keys: BlockingKeys | None = None
+    ) -> tuple[Predictions, Candidates]:
         """
         Score each record once, for both its prediction and its ``k`` candidates.
 
@@ -292,6 +316,7 @@ class ReferenceMatcher:
         Args:
             rows: Normalised records with unique ``record_id`` values.
             k: How many distinct NPIs to keep per record.
+            keys: Blocking keys to use for this call instead of the matcher's own.
 
         Returns:
             As ``prediction_lookup`` of ``predict``, and as ``top_candidates``.
@@ -299,7 +324,7 @@ class ReferenceMatcher:
         predictions: Predictions = {}
         candidates: Candidates = {}
         for record in rows:
-            ranked = self._ranked(record)
+            ranked = self._ranked(record, keys)
             predictions[record["record_id"]] = _prediction(ranked)
             candidates[record["record_id"]] = ranked[:k]
         return predictions, candidates
@@ -420,7 +445,7 @@ def registry_matcher(
     registry: pd.DataFrame,
     scorer: BatchScorer | None = None,
     name: str = "registry",
-    keys: BlockingKeys = _blocking_keys,
+    keys: BlockingKeys = blocking_keys,
 ) -> ReferenceMatcher:
     """
     Match against a registry such as NPPES (one row per NPI).
@@ -445,6 +470,7 @@ def pool_matcher(
     scorer: BatchScorer | None = None,
     name: str = "pool",
     vote_ratio: float = 0.0,
+    keys: BlockingKeys = blocking_keys,
 ) -> ReferenceMatcher:
     """
     Propagate NPIs from other source records that carry a valid one.
@@ -458,13 +484,16 @@ def pool_matcher(
         scorer: Optional replacement for the rule scorer (for example a learned one).
         name: Reported as ``method``.
         vote_ratio: Evidence counting; see ``ReferenceMatcher``. Off at 0.
+        keys: The blocking keys; ``narrow_blocking_keys`` for a very large pool.
     """
     has_valid_npi = pool["npi"].map(is_valid_npi).to_numpy(dtype=bool)
     # Column by column, for the same stub-version reason as in registry_reference.
     valid = pd.DataFrame(
         {str(c): pool[c].to_numpy()[has_valid_npi] for c in pool.columns}
     )
-    return ReferenceMatcher(name, valid, scorer=scorer, vote_ratio=vote_ratio)
+    return ReferenceMatcher(
+        name, valid, scorer=scorer, vote_ratio=vote_ratio, keys=keys
+    )
 
 
 def prediction_lookup(pred: pd.DataFrame) -> dict[str, tuple[str, float, float]]:
@@ -617,7 +646,8 @@ def ensemble_plus(
     registry: pd.DataFrame,
     pool: pd.DataFrame,
     votes: bool = False,
-    registry_keys: BlockingKeys = _blocking_keys,
+    registry_keys: BlockingKeys = blocking_keys,
+    pool_keys: BlockingKeys = blocking_keys,
 ) -> EnsemblePlus:
     """
     Build the improved rule-based matcher: registry and pool with the plus scorer.
@@ -633,13 +663,16 @@ def ensemble_plus(
         votes: Count the evidence behind each NPI in the pool (see
             ``ReferenceMatcher``) and name the ensemble ``ensemble-vote``.
         registry_keys: The blocking keys of the registry side.
+        pool_keys: The blocking keys of the pool side.
 
     Returns:
         The two matchers and the ensemble named ``ensemble-plus``.
     """
     scorer = rule_scorer(plus=True)
     registry_side = registry_matcher(registry, scorer, keys=registry_keys)
-    pool_side = pool_matcher(pool, scorer, vote_ratio=VOTE_RATIO if votes else 0.0)
+    pool_side = pool_matcher(
+        pool, scorer, vote_ratio=VOTE_RATIO if votes else 0.0, keys=pool_keys
+    )
     return EnsemblePlus(
         registry=registry_side,
         pool=pool_side,

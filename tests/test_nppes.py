@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 from pandas.io.parsers import TextFileReader
 
-from npifinder.nppes import NppesError, read_nppes
+from npifinder.nppes import NppesError, read_nppes, save_nppes
 from npifinder.pipeline import read_csv
 from npifinder.stress import as_dicts
 
@@ -291,3 +291,34 @@ def test_nonsense_sizes_are_refused_before_the_file_is_opened(
 ) -> None:
     with pytest.raises(NppesError, match=option):
         read_nppes(tmp_path / "missing.csv", **{option: value})  # type: ignore[arg-type]
+
+
+def test_saving_in_chunks_writes_what_reading_then_saving_does(
+    tmp_path: Path,
+) -> None:
+    rows = [person(), person(NPI=NPI_B), person(NPI=NPI_C)]
+    source = write_nppes(tmp_path / "npidata_pfile_20050523-20261108.csv", rows)
+    whole, chunked = tmp_path / "whole.csv", tmp_path / "chunked.csv"
+    read_nppes(source).to_csv(whole, index=False)
+
+    count = save_nppes(source, chunked, chunksize=1)
+
+    assert count == 3
+    assert chunked.read_bytes() == whole.read_bytes()
+
+
+def test_saving_stops_at_the_limit(tmp_path: Path) -> None:
+    rows = [person(), person(NPI=NPI_B), person(NPI=NPI_C)]
+    source = write_nppes(tmp_path / "npidata_pfile_20050523-20261108.csv", rows)
+    out = tmp_path / "registry.csv"
+
+    assert save_nppes(source, out, limit=2, chunksize=1) == 2
+    assert len(read_csv(out)) == 2
+
+
+def test_saving_with_no_eligible_rows_still_writes_the_header(tmp_path: Path) -> None:
+    source = write_nppes(tmp_path / "npidata_pfile_20050523-20261108.csv", [person()])
+    out = tmp_path / "registry.csv"
+
+    assert save_nppes(source, out, states=["GU"]) == 0
+    assert out.read_text(encoding="utf-8").startswith("npi,first_name")

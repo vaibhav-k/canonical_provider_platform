@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { compare, differing, validNpi } from '../src/lib/compare';
+import { compare, differing, validNpi, sharesName } from '../src/lib/compare';
 
 describe('validNpi', () => {
   it('passes a correct check digit and fails a wrong one', () => {
@@ -55,5 +55,30 @@ describe('differing', () => {
 
   it('marks nothing when the lengths differ', () => {
     expect(differing('123', '1234')).toEqual([{ text: '1234', differs: false }]);
+  });
+});
+
+describe('sharesName', () => {
+  it.each([
+    ['Sonja Verhelle', 'Sonja Verhelle'],
+    ['Sonia Verhele', 'Sonja Verhelle'], // typos
+    ['Mackey Btuce', 'Bruce Mackey'], // swapped
+    ['Sabrina Llarena', 'Sabrina Delgado'], // new surname
+    ['A. Rodriguez', 'Ana Rodriguez'],
+  ])('%s shares a name with %s', (record, candidate) => {
+    expect(sharesName(record, candidate)).toBe(true);
+  });
+
+  it.each([
+    ['David Moser', 'Danae Stidham'],
+    ['John Smith Jr', 'Peter Brown Jr'], // a suffix is not a name
+    ['Weaver', 'Charlene Wichert'],
+  ])('%s shares no name with %s', (record, candidate) => {
+    expect(sharesName(record, candidate)).toBe(false);
+  });
+
+  it('does not call a name different when there is too little to go on', () => {
+    expect(sharesName('J Li', 'Wei Li')).toBe(true);
+    expect(sharesName('', 'Wei Zhang')).toBe(true);
   });
 });

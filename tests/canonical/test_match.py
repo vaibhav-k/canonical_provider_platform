@@ -11,9 +11,13 @@ from factories import JR_NPI, LOPEZ_NPI, VALID_NPI, registry
 
 from canonical.registries import npi
 from npifinder.canonical.ids import provider_id
-from npifinder.canonical.match import MATCH_COLUMNS, match_records
+from npifinder.canonical.match import (
+    MATCH_COLUMNS,
+    match_records,
+    score_partition,
+)
 from npifinder.llm import BudgetedClient, LLMError
-from npifinder.matchers import ReferenceMatcher
+from npifinder.matchers import BlockingKeys, ReferenceMatcher
 from npifinder.stress import as_dicts, rows_to_frame
 
 
@@ -131,7 +135,8 @@ def test_anything_doubtful_goes_to_review(client: Fake | None) -> None:
 def test_a_spent_budget_sends_the_rest_to_review_and_finishes() -> None:
     client = BudgetedClient(Fake("1"), 1)
 
-    rows = run([borderline("B1"), borderline("B2")], client)
+    other = borderline("B2") | {"phone": "214-555-0199"}
+    rows = run([borderline("B1"), other], client)
 
     assert [rows[i]["outcome"] for i in ("B1", "B2")] == ["match", "needs_review"]
 
@@ -212,24 +217,117 @@ def test_a_model_match_to_a_deactivated_npi_goes_to_review() -> None:
     assert row["reason"] == "the matched NPI is deactivated"
 
 
-def test_each_record_is_scored_once_per_source(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    scored: list[str] = []
+def _count_lookups(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, int]]:
+    """Note each search: its source, its record and how many rows it compared."""
+    lookups: list[tuple[str, str, int]] = []
     original = ReferenceMatcher._ranked  # pyright: ignore[reportPrivateUsage]
 
     def counting(
-        self: ReferenceMatcher, row: dict[str, str]
+        self: ReferenceMatcher,
+        row: dict[str, str],
+        keys: BlockingKeys | None = None,
     ) -> list[tuple[str, float, dict[str, str]]]:
-        scored.append(row["record_id"])
-        return original(self, row)
+        blocks = self._blocks  # pyright: ignore[reportPrivateUsage]
+        compared = len(blocks.candidates(row, keys))
+        lookups.append((self.name, row["record_id"], compared))
+        return original(self, row, keys)
 
     monkeypatch.setattr(ReferenceMatcher, "_ranked", counting)
+    return lookups
 
-    run([record("R1", npi=LOPEZ_NPI), borderline()])
 
-    # Once against the registry and once against the records with an NPI.
-    assert scored == ["B1", "B1"]
+def _in_the_pool(lookups: list[tuple[str, str, int]]) -> list[int]:
+    return [compared for name, _, compared in lookups if name == "pool"]
+
+
+def _search(unplaced: dict[str, str], held: dict[str, str]) -> None:
+    """Score one record with ``held`` as the only record that has a usable NPI."""
+    score_partition(pd.DataFrame([unplaced]), registry(), pd.DataFrame([held]))
+
+
+def test_a_clear_record_is_searched_once_per_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lookups = _count_lookups(monkeypatch)
+
+    run([record("R1")])
+
+    assert sorted((name, i) for name, i, _ in lookups) == [
+        ("pool", "R1"),
+        ("registry", "R1"),
+    ]
+
+
+def test_a_clear_record_is_not_compared_on_initials_in_the_pool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lookups = _count_lookups(monkeypatch)
+    # Mona Lee shares only state and initials with Maria Lopez.
+    held = stranger(npi=VALID_NPI, first_name="Mona", last_name="Lee")
+
+    _search(record("R1"), held)
+
+    assert _in_the_pool(lookups) == [0]
+
+
+def test_an_unclear_record_is_searched_in_the_pool_again_on_every_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lookups = _count_lookups(monkeypatch)
+    # Rita Pym shares only state and initials with Robert Patel.
+    held = stranger(npi=VALID_NPI, first_name="Rita", last_name="Pym")
+
+    _search(borderline(), held)
+
+    assert _in_the_pool(lookups) == [0, 1]
+    assert [name for name, _, _ in lookups].count("registry") == 1
+
+
+def test_identical_records_are_searched_once_and_each_gets_a_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lookups = _count_lookups(monkeypatch)
+    # Where a record came from and when is not compared.
+    copy = record("R2", source_system="B", source_date="2025-01-01")
+
+    rows = run([record("R1"), copy, record("R3", first_name="MARIA")])
+
+    assert {i for _, i, _ in lookups} == {"R1"}
+    assert sorted(rows) == ["R1", "R2", "R3"]
+    assert {(r["outcome"], r["npi"]) for r in rows.values()} == {("match", LOPEZ_NPI)}
+
+
+def test_identical_doubtful_records_ask_the_model_once() -> None:
+    client = Fake("1")
+
+    rows = run([borderline("B1"), borderline("B2")], client)
+
+    assert client.calls == 1
+    assert rows["B1"] | {"record_id": "B2"} == rows["B2"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("first_name", "Mary"),
+        ("middle_name", "Q"),
+        ("last_name", "Lopes"),
+        ("suffix", "Jr"),
+        ("specialty", "Cardiology"),
+        ("address", "11 Elm Avenue"),
+        ("state", "OK"),
+        ("zip", "78702"),
+        ("phone", "512-555-0199"),
+    ],
+)
+def test_records_that_differ_in_a_compared_field_are_searched_apart(
+    monkeypatch: pytest.MonkeyPatch, field: str, value: str
+) -> None:
+    lookups = _count_lookups(monkeypatch)
+
+    run([record("R1"), record("R2") | {field: value}])
+
+    assert {i for _, i, _ in lookups} == {"R1", "R2"}
 
 
 def test_the_registry_is_not_searched_on_initials_alone(
@@ -239,10 +337,12 @@ def test_the_registry_is_not_searched_on_initials_alone(
     original = ReferenceMatcher._ranked  # pyright: ignore[reportPrivateUsage]
 
     def counting(
-        self: ReferenceMatcher, row: dict[str, str]
+        self: ReferenceMatcher,
+        row: dict[str, str],
+        keys: BlockingKeys | None = None,
     ) -> list[tuple[str, float, dict[str, str]]]:
         compared[self.name] = len(self.clue_rows(row))
-        return original(self, row)
+        return original(self, row, keys)
 
     monkeypatch.setattr(ReferenceMatcher, "_ranked", counting)
 

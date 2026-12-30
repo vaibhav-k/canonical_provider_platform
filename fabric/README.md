@@ -17,7 +17,7 @@ web app was deployed on 25 December 2026.
 ## Set up the data side
 
 1. Build the wheel (`python -m pip install build`, then `python -m build --wheel`), add
-   `npi_finder-0.7.13` to the environment `npifinder-env` in place of the older wheel,
+   `npi_finder-0.7.20` to the environment `npifinder-env` in place of the older wheel,
    then **Save** and **Publish** > **Publish all**.
 2. Make the app's data on the laptop, then upload the folder to
    `Files/app/data` in lakehouse `demo`:
@@ -43,7 +43,7 @@ web app was deployed on 25 December 2026.
 ## Upgrades
 
 For a setup made with an older version. A new setup needs none of these. In every
-step below, "the current wheel" is `npi_finder-0.7.13`; older wheels cannot be built
+step below, "the current wheel" is `npi_finder-0.7.20`; older wheels cannot be built
 from this code.
 
 ## Upgrade to 0.7.3
@@ -154,6 +154,77 @@ Adds a speed test at volume. Publish the current wheel to `npifinder-env`, impor
 `07_volume` and run it. It makes synthetic records from the demo registry, matches
 them on Spark and reports the seconds of each stage. It writes under `Files/volume`.
 The registry must hold one active provider for each 30 records.
+
+## Upgrade to 0.7.14
+
+Matching on Spark splits each state into tasks of about 1,000 records and gives each
+task only the reference rows its records can reach. The results do not change. Publish
+the current wheel to `npifinder-env` and run `06_spark_match` or `07_volume` again.
+`largest_task_reference_rows` replaces `largest_state_reference_rows`.
+
+## Upgrade to 0.7.15
+
+Matching looks a record up in the pool of records with a usable NPI on the narrow keys
+first, and on every key only when that leaves it unclear. A large run compares far
+fewer rows. A record that is clear on the narrow keys is not compared with rivals that
+only the broad keys would find, so a score can differ slightly. Publish the current
+wheel to `npifinder-env`, run `06_spark_match`, then `07_volume`.
+
+## Upgrade to 0.7.16
+
+Records without a usable NPI that read the same on every compared field are scored
+once, and each gets that result. With Azure OpenAI on, they cost one model call.
+Spark splits the work into tasks after this, so there can be fewer tasks.
+`distinct_records` in the timings is how many were scored. Publish the current wheel
+to `npifinder-env`, run `06_spark_match`, then `07_volume`.
+
+## Upgrade to 0.7.17
+
+Spark keeps one row, with a count, for pool records of one provider that read the
+same, and releases the tables it stored once the result is stored. Results do not
+change. `valid_records` and `pool_rows` in the timings show the rows before and after.
+Publish the current wheel to `npifinder-env`, run `06_spark_match`, then `07_volume`.
+
+## Upgrade to 0.7.18
+
+`07_volume` can make 250 million records. It needs a registry of the whole country,
+because the three states give about 21 million at most.
+
+1. Download the full monthly NPPES zip from
+   <https://download.cms.gov/nppes/NPI_Files.html>.
+2. Build the registry, without `--states`:
+
+   ```powershell
+   npifinder-data nppes <download>.zip data\registry_us.csv --taxonomy-map reference\nucc_taxonomy_26_1.csv
+   ```
+
+3. Upload `data\registry_us.csv` to `Files/volume/registry_us.csv` in the demo
+   lakehouse, publish the current wheel to `npifinder-env` and import `07_volume`.
+4. Run up to the cell that saves the records. Each provider gets 36 records, so
+   250 million needs about 6.9 million active providers. If the file holds fewer, the
+   run stops and says how many there are; raise `PER_PROVIDER` to 40.
+
+Matching has not run on 250 million records.
+
+## Upgrade to 0.7.20
+
+Matching now stores only the row numbers of each task's reference rows, not a copy of
+the rows. Records without a well-formed NPI are spread over tasks instead of all
+landing in one, and the registry is spread over tasks after it is read. The results do
+not change. Publish the current wheel to `npifinder-env`, run `06_spark_match`, then
+`07_volume`. Compare `spark_seconds` with the run before: the stored tables are
+smaller, but the rows are now joined while scoring.
+
+## Upgrade to 0.7.19
+
+Matching no longer copies the registry, or the NPIs that records hold, to the driver.
+A state with a task over `max_reference_rows` is split into more tasks instead of
+stopping the run. The results do not change. Publish the current wheel to
+`npifinder-env`, run `06_spark_match`, then `07_volume`. The timings no longer have
+`registry_to_driver_seconds`.
+
+One limit remains: matching stops near its end if more than `max_loose` (500,000)
+records cannot be placed.
 
 ## Deploy the web app
 

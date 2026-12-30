@@ -15,8 +15,10 @@ from math import ceil
 
 import pandas as pd
 
-from ..matchers import registry_reference
+from ..matchers import blocking_keys, narrow_blocking_keys, registry_reference
 from ..normalize import prepare
+
+Key = tuple[str, ...]
 
 
 def state_keys(states: pd.Series[str]) -> pd.Series[str]:
@@ -45,6 +47,81 @@ def reference_for(
     held = set(near["npi"].str.strip())
     kept = state_keys(registry["state"]).isin([key, ""]) | registry["npi"].isin(held)
     return registry[kept], near
+
+
+def _text_keys(keys: list[Key]) -> list[str]:
+    return list(dict.fromkeys("\x1f".join(key) for key in keys))
+
+
+def record_keys(records: pd.DataFrame) -> pd.DataFrame:
+    """
+    Return the keys under which each record looks for candidates.
+
+    Args:
+        records: Standardised records without a usable NPI.
+
+    Returns:
+        ``record_id``, ``side`` (``registry`` or ``pool``), ``key``, and ``name``:
+        surname then first name, for dealing records that share keys to one task.
+    """
+    rows: list[tuple[str, str, str, str]] = []
+    for row in prepare(records):
+        name = f"{row['last']}\x1f{row['first']}"
+        looks = (("registry", narrow_blocking_keys(row)), ("pool", blocking_keys(row)))
+        rows += [
+            (row["record_id"], side, key, name)
+            for side, keys in looks
+            for key in _text_keys(keys)
+        ]
+    return pd.DataFrame(rows, columns=pd.Index(["record_id", "side", "key", "name"]))
+
+
+def row_keys(rows: pd.DataFrame, side: str) -> pd.DataFrame:
+    """
+    Return the keys under which each reference row can be found.
+
+    Args:
+        rows: NPPES rows (``side`` is ``registry``) or records with a usable NPI
+            (``pool``).
+        side: ``registry`` or ``pool``.
+
+    Returns:
+        ``position`` (of the row in ``rows``) and ``key``.
+    """
+    registry = side == "registry"
+    found: list[tuple[int, str]] = []
+    for position, row in enumerate(
+        prepare(registry_reference(rows) if registry else rows)
+    ):
+        keys = blocking_keys(row)
+        if registry:
+            keys = keys + narrow_blocking_keys(row)
+        found += [(position, key) for key in _text_keys(keys)]
+    return pd.DataFrame(found, columns=pd.Index(["position", "key"]))
+
+
+def reachable(
+    records: pd.DataFrame, registry: pd.DataFrame, pool: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Cut the reference to the rows these records can be compared with.
+
+    Scoring against the result gives what scoring against everything gives. The
+    registry also keeps the entry of every NPI the pool rows hold.
+    """
+    wanted = record_keys(records)
+
+    def reached(rows: pd.DataFrame, side: str) -> pd.Series[bool]:
+        keys = row_keys(rows, side)
+        looked = set(wanted.loc[wanted["side"] == side, "key"])
+        positions = set(keys.loc[keys["key"].isin(looked), "position"])
+        return pd.Series(
+            [i in positions for i in range(len(rows))], index=rows.index, dtype=bool
+        )
+
+    near = pool[reached(pool, "pool")]
+    held = set(near["npi"].str.strip())
+    return registry[reached(registry, "registry") | registry["npi"].isin(held)], near
 
 
 def buckets(counts: Mapping[str, int], per_task: int = 2000) -> dict[str, int]:

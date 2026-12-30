@@ -71,7 +71,10 @@ def generate_records(
 
     schema = ", ".join(f"{c} string" for c in RECORD_COLUMNS)
     spark.conf.set("spark.sql.execution.arrow.pyspark.enabled", "true")
-    return dealt.groupBy(_BLOCK).applyInPandas(build, schema)
+    # The limit leaves every provider in one partition; without this, one task makes
+    # all the records.
+    spread = dealt.repartition(blocks, _BLOCK)
+    return spread.groupBy(_BLOCK).applyInPandas(build, schema)
 
 
 def time_spark_match(
@@ -81,7 +84,7 @@ def time_spark_match(
     taxonomy: dict[str, str],
     out: str,
     *,
-    per_task: int = 20_000,
+    per_task: int = 1_000,
 ) -> dict[str, float]:
     """
     Match records on Spark only, write the matches to ``out`` and time it.
@@ -100,14 +103,23 @@ def time_spark_match(
     """
     count = records.count()
     stages: dict[str, float] = {}
+    held: list[DataFrame] = []
     started = perf_counter()
     table = match_spark(
-        spark, records, registry, taxonomy, per_task=per_task, timings=stages
+        spark,
+        records,
+        registry,
+        taxonomy,
+        per_task=per_task,
+        timings=stages,
+        held=held,
     )
     writing = perf_counter()
     table.write.mode("overwrite").parquet(out)
     stages["write_seconds"] = round(perf_counter() - writing, 1)
     seconds = perf_counter() - started
+    for frame in held:
+        frame.unpersist()
     return {
         "records": count,
         "spark_seconds": round(seconds, 1),

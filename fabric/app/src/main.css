@@ -304,6 +304,19 @@ small.close {
 small.different {
   color: var(--red);
 }
+/* Why a candidate fits, under its row. */
+.choices tr:has(+ tr.why) > td {
+  border-bottom: 0;
+}
+tr.why td {
+  color: var(--grey);
+  font-size: 0.875rem;
+}
+/* A candidate who shares no name with the record: shaded back, still selectable. */
+.choices tr.other > td {
+  background: var(--panel);
+  color: var(--grey);
+}
 .pick {
   display: inline-flex;
   flex-direction: row;

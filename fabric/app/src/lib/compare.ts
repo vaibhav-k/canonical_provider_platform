@@ -91,3 +91,64 @@ export function differing(record: string, candidate: string): Part[] {
   }
   return parts;
 }
+
+const FIELDS: Field[] = ['name', 'npi', 'address', 'phone', 'specialty'];
+const LABELS: [Verdict | undefined, string][] = [
+  ['same', 'Agrees'],
+  ['close', 'Close'],
+  ['different', 'Conflicts'],
+  [undefined, 'Not compared'],
+];
+
+/** The fields of one candidate, sorted by how they compare: the reasons for and against it. */
+export function summarise(
+  record: Partial<Record<Field, string>>,
+  candidate: Partial<Record<Field, string>>,
+): string {
+  const found = FIELDS.map((field) => ({
+    name: field === 'npi' ? 'NPI' : field,
+    verdict: compare(field, record[field], candidate[field]),
+  }));
+  return LABELS.flatMap(([verdict, label]) => {
+    const names = found.filter((f) => f.verdict === verdict).map((f) => f.name);
+    return names.length ? [`${label}: ${names.join(', ')}`] : [];
+  }).join(' · ');
+}
+
+const SUFFIXES = new Set(['jr', 'sr', 'iii']);
+// Shorter words are initials or too common to tell people apart.
+const named = (text: string) => words(text).filter((w) => w.length > 2 && !SUFFIXES.has(w));
+
+/** Jaro-Winkler similarity, from 0 to 1, as the matching code uses for names. */
+function similarity(a: string, b: string): number {
+  const window = Math.max(Math.floor(Math.max(a.length, b.length) / 2) - 1, 0);
+  const used = new Set<number>();
+  const found: string[] = [];
+  [...a].forEach((c, i) => {
+    for (let j = Math.max(i - window, 0); j <= Math.min(i + window, b.length - 1); j += 1) {
+      if (b[j] === c && !used.has(j)) {
+        used.add(j);
+        found.push(c);
+        return;
+      }
+    }
+  });
+  const matches = found.length;
+  if (!matches) return 0;
+  const other = [...b].filter((_, j) => used.has(j));
+  const swapped = found.filter((c, i) => c !== other[i]).length / 2;
+  const jaro = (matches / a.length + matches / b.length + (matches - swapped) / matches) / 3;
+  let prefix = 0;
+  while (prefix < 4 && a[prefix] !== undefined && a[prefix] === b[prefix]) prefix += 1;
+  return jaro + prefix * 0.1 * (1 - jaro);
+}
+
+/**
+ * Whether any of the candidate's names appears in the record's, allowing typos and
+ * swapped fields. True when either side has too little to go on.
+ */
+export function sharesName(record: string, candidate: string): boolean {
+  const [a, b] = [named(record), named(candidate)];
+  if (!a.length || !b.length) return true;
+  return a.some((x) => b.some((y) => similarity(x, y) >= 0.85));
+}

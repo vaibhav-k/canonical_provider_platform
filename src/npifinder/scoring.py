@@ -173,6 +173,21 @@ def align_names(a: Row, b: Row) -> Row:
     return a
 
 
+def _similarities(a: Row, b: Row) -> dict[str, float | None]:
+    """Every field compared, for two rows whose names are already aligned."""
+    return {field: compare(a, b) for field, compare in COMPARATORS.items()}
+
+
+def _weighted(sims: dict[str, float | None], weights: dict[str, float]) -> float:
+    """``pair_score`` of fields already compared, added up in field order."""
+    total = weight_sum = 0.0
+    for field, similarity in sims.items():
+        if similarity is not None:
+            total += weights[field] * similarity
+            weight_sum += weights[field]
+    return total / weight_sum if weight_sum else 0.0
+
+
 def pair_score(a: Row, b: Row, weights: dict[str, float] | None = None) -> float:
     """
     Weighted mean similarity over the fields that both records have.
@@ -184,15 +199,8 @@ def pair_score(a: Row, b: Row, weights: dict[str, float] | None = None) -> float
     Returns:
         A score from 0 to 1, or 0 if the records share no comparable field.
     """
-    weights = weights or WEIGHTS
     a = align_names(a, b)
-    total = weight_sum = 0.0
-    for field, compare in COMPARATORS.items():
-        similarity = compare(a, b)
-        if similarity is not None:
-            total += weights[field] * similarity
-            weight_sum += weights[field]
-    return total / weight_sum if weight_sum else 0.0
+    return _weighted(_similarities(a, b), weights or WEIGHTS)
 
 
 # An explained change (moved or renamed) scores at most this much. It clears the usual
@@ -309,11 +317,10 @@ def pair_score_plus(
     weights = weights or WEIGHTS
     if vetoes and has_hard_conflict(a, b):
         return 0.0
-    a = align_names(a, b)
-    base = pair_score(a, b, weights)
+    sims = _similarities(align_names(a, b), b)
+    base = _weighted(sims, weights)
     if not explain_changes:
         return base
-    sims = {field: compare(a, b) for field, compare in COMPARATORS.items()}
     specialty = sims["specialty"]
     if specialty is not None and specialty <= 0.0:
         return base  # a different specialty is evidence of a different person

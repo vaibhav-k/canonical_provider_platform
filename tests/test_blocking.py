@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from npifinder.matchers import BlockIndex, narrow_blocking_keys
+from npifinder.matchers import BlockIndex, blocking_keys, narrow_blocking_keys
 from npifinder.normalize import Row, prepare
 from npifinder.stress import rows_to_frame
 
@@ -82,3 +82,11 @@ def test_an_incomplete_name_is_compared_as_widely_as_before(
     narrow = BlockIndex([row()], narrow_blocking_keys).candidates(row(**record))
 
     assert narrow == broad
+
+
+def test_an_index_built_narrow_can_still_be_searched_broadly() -> None:
+    index = BlockIndex([row()], narrow_blocking_keys)
+    same_initials = row(first_name="Ramona", last_name="Price")
+
+    assert index.candidates(same_initials) == []
+    assert index.candidates(same_initials, blocking_keys) == [0]

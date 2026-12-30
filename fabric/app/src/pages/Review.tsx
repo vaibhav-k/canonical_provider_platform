@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 
-import { compare, differing, validNpi, type Field } from '../lib/compare';
+import { compare, differing, sharesName, summarise, validNpi, type Field } from '../lib/compare';
 import { groupAlike } from '../lib/group';
 import { STARTED, applyDecisions, unapplied, undoDecision } from '../lib/jobs';
 import {
@@ -50,12 +50,15 @@ function shared(items: Item[]) {
     const known = found.get(c.npi);
     found.set(c.npi, known ? { ...known, ai: known.ai ?? c.ai } : c);
   }
-  return [...found.values()].map((c) => ({
+  const all = [...found.values()].map((c) => ({
     ...c,
+    other: !items.some((i) => sharesName(i.name, c.name)),
     scores: lists
       .map((list) => list.find((other) => other.npi === c.npi)?.score?.toFixed(2) ?? '—')
       .join(' / '),
   }));
+  // Those sharing a name come first; each group keeps its order by score.
+  return all.sort((a, b) => Number(a.other) - Number(b.other));
 }
 
 const sources = (items: Item[]) => items.map((i) => i.source_system).join(', ');
@@ -155,7 +158,8 @@ export function Card({
                 </tr>
               ))}
               {candidates.map((c, index) => (
-                <tr key={c.npi}>
+                <Fragment key={c.npi}>
+                <tr className={c.other ? 'other' : undefined}>
                   <td>
                     <label className="pick">
                       {index + 1}
@@ -174,6 +178,15 @@ export function Card({
                   <Compared field="specialty" record={specialty} value={c.specialty} />
                   {scored && <td>{c.scores}</td>}
                 </tr>
+                <tr className={c.other ? 'why other' : 'why'}>
+                  <td />
+                  <td colSpan={scored ? 6 : 5}>
+                    {c.other && <strong>Different name. </strong>}
+                    {several && `Against ${item.source_system}. `}
+                    {summarise({ name: item.name, npi: item.npi, address, phone: item.phone, specialty }, c)}
+                  </td>
+                </tr>
+                </Fragment>
               ))}
               <tr>
                 <td>
@@ -191,6 +204,7 @@ export function Card({
           <p className="reason">
             The rules score runs from 0 to 1 and is not a probability. A match without review
             needs 0.85 and a lead of 0.03.{several && ' Scores are listed in record order.'}
+            {candidates.some((c) => c.other) && ' A different name is listed last, even with a higher score.'}
           </p>
         )}
         <label>

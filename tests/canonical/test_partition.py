@@ -4,16 +4,28 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pandas as pd
+import pytest
 
 from canonical.hard_cases import records_and_registry
+from canonical.registries import big_registry
 from npifinder.canonical.match import (
     in_other_states,
     match_records,
     score_partition,
 )
 from npifinder.canonical.npicheck import npi_status
-from npifinder.canonical.partition import buckets, first_names, reference_for
+from npifinder.canonical.partition import (
+    buckets,
+    first_names,
+    reachable,
+    record_keys,
+    reference_for,
+)
+from npifinder.canonical.pipeline import standardise
+from npifinder.canonical.volume import block_records, taxonomy_for
 from npifinder.stress import as_dicts
 
 _OWN = ("record_id", "npi", "outcome", "score", "reason", "method", "candidates")
@@ -119,3 +131,75 @@ def test_the_other_state_check_can_be_done_afterwards() -> None:
 
     assert found
     assert checked == _ordered([score_partition(rest, registry, valid)])
+
+
+def _volume() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """As ``_split``, for generated records of a few hundred providers."""
+    registry = big_registry(280)
+    records = standardise(
+        block_records(registry.iloc[:60], 0, per_provider=20),
+        taxonomy_for(registry["specialty"]),
+    )
+    status = npi_status(records, registry)
+    return records[status != "valid"], records[status == "valid"], registry
+
+
+@pytest.mark.parametrize("data", [_split, _volume])
+def test_scoring_small_tasks_on_their_reachable_rows_equals_the_whole(
+    data: Callable[[], tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]],
+) -> None:
+    rest, valid, registry = data()
+    names = first_names(registry)
+    carried = {number.strip() for number in valid["npi"]}
+    ordered = rest.sort_values("last_name")
+
+    parts = []
+    for start in range(0, len(ordered), 7):
+        task = ordered.iloc[start : start + 7]
+        held, pool = reachable(task, registry, valid)
+        parts.append(
+            score_partition(
+                task,
+                held,
+                pool,
+                across_states=False,
+                carried=carried,
+                names=names,
+            )
+        )
+
+    whole = score_partition(rest, registry, valid, across_states=False)
+    assert _ordered(parts) == _ordered([whole])
+
+
+def test_a_task_is_given_only_the_rows_it_can_reach() -> None:
+    rest, valid, registry = _volume()
+
+    held, pool = reachable(rest.iloc[:3], registry, valid)
+
+    assert 0 < len(held) < len(registry)
+    assert len(pool) < len(valid)
+    assert set(pool["npi"].str.strip()) <= set(held["npi"])
+
+
+def test_a_record_that_reaches_nothing_is_still_scored() -> None:
+    rest, valid, registry = _volume()
+    lost = rest.iloc[:1].assign(
+        first_name="Qx", last_name="Zzyzx", phone="", zip="", state="TX"
+    )
+
+    held, pool = reachable(lost, registry, valid)
+    scored = score_partition(lost, held, pool, across_states=False)
+
+    assert (len(held), len(pool)) == (0, 0)
+    assert list(scored["outcome"]) == ["clustered"]
+
+
+def test_record_keys_carry_the_surname_used_to_deal_records_to_tasks() -> None:
+    rest, _, _ = _volume()
+
+    keys = record_keys(rest.iloc[:2])
+
+    assert set(keys["record_id"]) == set(rest.iloc[:2]["record_id"])
+    assert set(keys["side"]) == {"registry", "pool"}
+    assert (keys["name"] != "").all()

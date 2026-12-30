@@ -93,3 +93,62 @@ describe('a card for one person entered twice', () => {
     expect(summary(html)).toContain('Option 2 chosen');
   });
 });
+
+describe('why a candidate fits', () => {
+  const item = {
+    item_id: 'r1',
+    npi: '',
+    name: 'Peggy Ballet',
+    address: '9 Oak Ave',
+    city: 'San Antonio',
+    state: 'TX',
+    phone: '210-596-1357',
+    specialty: '',
+    source_system: 'SRC020',
+    reason: 'addresses differ',
+    refused: '',
+    candidates: JSON.stringify([{ ...candidate('1111111111'), phone: '210-596-1375' }]),
+  };
+  const render = (items: (typeof item)[]) =>
+    renderToStaticMarkup(
+      createElement(Card, { items, answer: { choice: '', note: '' }, onChange: () => {} }),
+    );
+
+  test('says which fields agree, which nearly do, which conflict and which are missing', () => {
+    const html = render([item]);
+    for (const text of ['Agrees: name', 'Close: phone', 'Conflicts: address', 'Not compared: NPI, specialty']) {
+      expect(html).toContain(text);
+    }
+  });
+
+  test('names the record compared with when a card holds several', () => {
+    const html = render([item, { ...item, item_id: 'r2', source_system: 'SRC025' }]);
+    expect(html).toContain('Against SRC020');
+  });
+});
+
+describe('candidates with a different name', () => {
+  const html = renderToStaticMarkup(
+    createElement(Card, {
+      items: [{
+        item_id: 'r1', npi: '', name: 'Sonja Verhelle', address: '1 Main St', city: 'San Antonio',
+        state: 'TX', phone: '', specialty: '', source_system: 'SRC020', reason: 'x', refused: '',
+        candidates: JSON.stringify([
+          { ...candidate('1111111111'), name: 'Danae Stidham', score: 0.9 },
+          { ...candidate('2222222222'), name: 'Sonja Verhelle' },
+        ]),
+      }],
+      answer: { choice: '1111111111', note: '' },
+      onChange: () => {},
+    }),
+  );
+
+  test('are listed last, labelled, and can still be chosen', () => {
+    expect(html.indexOf('NPI 2222222222')).toBeLessThan(html.indexOf('NPI 1111111111'));
+    expect(html).toContain('Different name');
+    expect(html.match(/class="other"/g)?.length).toBeGreaterThan(0);
+    expect(html).toContain('listed last, even with a higher score');
+    expect(html).not.toContain('disabled=""');
+    expect(summary(html)).toContain('Option 2 chosen');
+  });
+});
